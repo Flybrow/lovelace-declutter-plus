@@ -30,8 +30,11 @@ moderne et graphique de [decluttering-card](https://github.com/custom-cards/decl
 - **Plusieurs cartes par template**, côte à côte sur une grille de 12 colonnes
   comme une section. La largeur se règle dans l'onglet *Mise en page* de
   l'éditeur de chaque carte.
-- Popup **Gérer les templates** : chaque template avec son aperçu, renommer,
-  description, variables, supprimer, et le nombre de cartes qui l'utilisent.
+- Popup **Gérer les templates** : chaque template avec son aperçu, renommer (les
+  cartes qui l'utilisent suivent sur tous les dashboards), dupliquer,
+  description, variables, supprimer, où il est utilisé (liens vers les vues),
+  export / import, et une **corbeille** pour restaurer les templates supprimés
+  ou modifiés.
 - **Templates stockés dans les données système de Home Assistant** :
   utilisables sur tous les dashboards, plus de dashboard caché, inclus dans les
   sauvegardes Home Assistant, avec en plus une sauvegarde automatique.
@@ -62,9 +65,9 @@ moderne et graphique de [decluttering-card](https://github.com/custom-cards/decl
 ressource `/local/declutter-plus.js` (type *Module JavaScript*).
 
 La version et le numéro de build chargés s'affichent en bas de l'éditeur
-Declutter Plus (et dans la console du navigateur). À l'ouverture, l'éditeur
-vérifie s'il existe un fichier plus récent et propose **Recharger** ; le lien
-**Recharger sans cache** à côté de la version fait de même à tout moment.
+Declutter Plus (et dans la console du navigateur). Après une mise à jour dans
+HACS, l'éditeur affiche **Recharger** (équivalent de F5) dès que la nouvelle
+version est installée.
 
 ## Démarrage
 
@@ -97,7 +100,7 @@ Declutter Plus.
 | Nouveau template | depuis l'accueil | nom, description, comment remplir le template ; les cartes s'ajoutent depuis l'aperçu et **Enregistrer** crée le template |
 | Choisir un template | depuis l'accueil ou **Changer de template** | galerie avec miniatures et recherche |
 | Cette carte | carte existante | le template utilisé, un bouton **Gérer mes templates**, et **uniquement les valeurs des variables de cette carte** (bloc *Variables (facultatif)* replié) ; **Changer de template**, **Gérer les templates** |
-| Gérer les templates | popup, depuis l'accueil ou Cette carte | tous les templates avec leur aperçu, leur nombre de cartes et d'utilisations : renommer, description, variables, supprimer ; **Déplacer vers le stockage système** pour les templates encore stockés dans un dashboard |
+| Gérer les templates | popup, depuis l'accueil ou Cette carte | tous les templates avec leur aperçu, leur nombre de cartes et d'utilisations : renommer, dupliquer, exporter, description, variables, où il est utilisé, supprimer ; **Tout exporter**, **Importer un fichier**, **Corbeille** ; **Déplacer vers le stockage système** pour les templates encore stockés dans un dashboard |
 
 Dès qu'un template est choisi, ou qu'un nom valide est saisi sur l'écran de
 création, l'aperçu à droite contient **Ajouter une carte**, **Importer une
@@ -116,11 +119,34 @@ template et valeurs des variables).
 | --- | --- |
 | Supprimer la carte Declutter Plus du dashboard (menu de la carte) | Seule cette carte disparaît (Home Assistant propose *Annuler*). Le template est conservé. |
 | Dans l'aperçu, supprimer une carte du template | La retire du template, **pour toutes les cartes qui l'utilisent** (confirmation). |
-| Dans l'aperçu, supprimer la dernière carte, ou **Supprimer** dans *Gérer les templates* | Supprime le **template** (confirmation avec le nombre de cartes qui l'utilisent). |
+| Dans l'aperçu, supprimer la dernière carte, ou **Supprimer** dans *Gérer les templates* | Supprime le **template** (confirmation avec le nombre de cartes qui l'utilisent). Il va dans la corbeille. |
 
-Renommer un template demande aussi confirmation : les autres cartes qui
-utilisent l'ancien nom affichent *Template introuvable* jusqu'à ce que le
-template soit à nouveau choisi.
+Renommer un template demande confirmation : les cartes Declutter Plus qui
+l'utilisent passent au nouveau nom sur tous les dashboards (et dans les autres
+templates). Les cartes decluttering-card ne sont jamais modifiées. Un dashboard
+en mode YAML ne peut pas être mis à jour : ses cartes affichent *Template
+introuvable* jusqu'à ce que le template soit à nouveau choisi.
+
+### Corbeille
+
+Le bloc **Corbeille**, en bas de *Gérer les templates*, garde les 20 derniers
+templates supprimés et versions remplacées (la version d'avant chaque session de
+modifications : plusieurs changements rapprochés ne gardent que la version
+d'avant). **Restaurer** remet un template ; si un template de ce nom existe, il
+est remplacé après confirmation et la version actuelle va dans la corbeille. La
+corbeille est stockée dans les données système de Home Assistant, commune à tous
+les administrateurs.
+
+### Export et import
+
+- **Exporter** (un template) et **Tout exporter** téléchargent un fichier JSON
+  (`declutter-plus-….json`), lisible aussi comme du YAML.
+- **Importer un fichier** lit un export Declutter Plus, un objet JSON
+  `{ "decluttering_templates": { … } }` ou un objet JSON `{ nom: template }`.
+  Les entrées invalides sont ignorées. Pour les noms qui existent déjà avec un
+  contenu différent, vous choisissez : les remplacer (les versions actuelles vont
+  dans la corbeille) ou les importer sous un nouveau nom (suffixe `_import`).
+- **Dupliquer** crée une copie nommée `<nom>_copy`.
 
 ## Variables
 
@@ -238,7 +264,8 @@ de les **Copier dans Declutter Plus** (templates partagés).
 - Un template dont le nom existe déjà dans Declutter Plus avec un contenu
   différent est copié avec le suffixe `_decluttering`.
 - Les templates déjà copiés ne sont plus proposés, même si vous modifiez la
-  copie, sauf si l'original decluttering-card change.
+  copie, sauf si l'original decluttering-card change. Cette mémoire est commune
+  à tous les administrateurs (données système de Home Assistant).
 - **Plus tard** redemandera à la prochaine ouverture ; cochez **Ne plus
   demander** pour arrêter la proposition (enregistré dans vos données
   utilisateur Home Assistant, sur tous vos appareils).

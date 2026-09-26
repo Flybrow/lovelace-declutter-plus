@@ -2,6 +2,68 @@
 
 🇬🇧 **[English version](CHANGELOG.md)**
 
+## 2.0.3 — 26 septembre 2026
+
+### Nouveau dans Gérer les templates
+
+- **Corbeille** : les 20 derniers templates supprimés et versions remplacées (la
+  version d'avant chaque session de modifications) peuvent être restaurés.
+  Commune à tous les administrateurs.
+- **Dupliquer** un template (`<nom>_copy`).
+- **Utilisé dans** : les dashboards et vues où un template est utilisé, avec des
+  liens.
+- **Renommer** met à jour les cartes Declutter Plus qui utilisent le template
+  sur tous les dashboards et dans les autres templates (les cartes
+  decluttering-card ne sont jamais modifiées) ; les dashboards qui n'ont pas pu
+  être mis à jour sont signalés.
+- **Exporter** un template ou tous dans un fichier JSON, et **Importer un
+  fichier** (export Declutter Plus ou `decluttering_templates`), avec le choix de
+  remplacer les templates existants ou de les importer sous un nouveau nom.
+
+### Changements
+
+- Détection des mises à jour : après une mise à jour dans HACS, l'éditeur
+  affiche **Recharger** dès que la nouvelle version est installée (il compare la
+  ressource Lovelace au fichier chargé). Le lien **Recharger sans cache** est
+  retiré.
+
+### Corrections
+
+- Supprimer un template ne retire plus l'original decluttering-card du
+  dashboard : les templates decluttering-card ne sont jamais modifiés. Un
+  template présent uniquement dans decluttering-card ne peut plus être supprimé
+  depuis Declutter Plus.
+- L'aperçu se comporte comme une carte native : redimensionner un template à une
+  seule carte fonctionne, la carte restante garde sa largeur quand on retire les
+  autres, et une section importée garde la largeur et la visibilité de chaque
+  carte (la première ne fixe plus la largeur de tout le template).
+- Copier ou ajouter une carte ne laisse plus d'élément caché dans la page quand
+  l'éditeur de cartes de Home Assistant ne peut pas être préparé.
+- Les miniatures de templates affichées après défilement suivent maintenant
+  l'état des entités comme les autres ; le cache des miniatures est limité.
+- Enregistrer, Importer et les actions de l'aperçu sont désactivés pendant
+  l'écriture d'un template (plus de double écriture sur un double clic).
+- En mode YAML, une erreur d'enregistrement depuis l'aperçu s'affiche en
+  notification Home Assistant (elle n'était pas affichée).
+- Quand le stockage système est vidé depuis un autre onglet ou appareil, les
+  onglets ouverts suivent (ils gardaient les anciens templates jusqu'au
+  rechargement).
+- Les templates decluttering-card déjà copiés sont mémorisés pour tous les
+  administrateurs (données système) et non plus par utilisateur : un autre
+  administrateur ne se voit plus reproposer la copie (doublons `_decluttering_2`).
+- Un template `element` (picture-elements) ne garde plus les styles de position
+  du template précédent quand on change de template.
+- Les textes ne parlent plus de choix de stockage : les templates sont dans le
+  stockage système.
+
+### Performances
+
+- Saisir le nom d'un template ne reconstruit plus toutes les cartes Declutter
+  Plus du dashboard : seules les cartes concernées sont rafraîchies, et un
+  enregistrement dans un dashboard ne redessine que les cartes modifiées.
+- Le comptage des utilisations (confirmations) est réutilisé 30 secondes au lieu
+  de relire tous les dashboards à chaque fois.
+
 ## 2.0.2 — 19 septembre 2026
 
 ### Corrections

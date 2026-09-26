@@ -2,6 +2,61 @@
 
 🇫🇷 **[Version française](CHANGELOG.fr.md)**
 
+## 2.0.3 — 26 September 2026
+
+### New in Manage templates
+
+- **Trash**: the last 20 deleted templates and replaced versions (the version
+  before each editing session) can be restored. Shared by all administrators.
+- **Duplicate** a template (`<name>_copy`).
+- **Used in**: the dashboards and views where a template is used, with links.
+- **Renaming** updates the Declutter Plus cards using the template on every
+  dashboard and inside other templates (decluttering-card cards are never
+  changed); dashboards that cannot be updated are reported.
+- **Export** one template or all of them to a JSON file, and **Import a file**
+  (Declutter Plus export or `decluttering_templates`), with the choice to
+  replace existing templates or import them under a new name.
+
+### Changes
+
+- Update detection: after an update in HACS, the editor shows **Reload** as soon
+  as the new version is installed (it compares the Lovelace resource with the
+  loaded file). The **Reload without cache** link is removed.
+
+### Fixes
+
+- Deleting a template no longer removes the decluttering-card original from the
+  dashboard: decluttering-card templates are never modified. A template that
+  only exists in decluttering-card can no longer be deleted from Declutter Plus.
+- The preview behaves like a native card: resizing a single-card template now
+  works, the remaining card keeps its width when the others are removed, and an
+  imported section keeps the width and visibility of every card (the first one
+  no longer sets the width of the whole template).
+- Copying or adding a card no longer leaves a hidden element in the page when
+  the Home Assistant card editor cannot be prepared.
+- Template thumbnails shown after scrolling now follow entity states like the
+  others; the thumbnail cache is limited.
+- Save, Import and the preview actions are disabled while a template is being
+  written (no double write on a double click).
+- In YAML mode, a save error from the preview is shown as a Home Assistant
+  notification (it was not shown).
+- When the system storage is emptied from another tab or device, open tabs now
+  follow (they kept the old templates until reloaded).
+- decluttering-card templates already copied are remembered for all
+  administrators (system data) instead of per user: another administrator is no
+  longer offered the copy again (duplicates `_decluttering_2`).
+- An `element` template (picture-elements) no longer keeps the position styles
+  of the previous template when the template changes.
+- Texts no longer mention a storage choice: templates are in the system storage.
+
+### Performance
+
+- Typing a template name no longer rebuilds every Declutter Plus card of the
+  dashboard: only the cards concerned are refreshed, and saving to a dashboard
+  only redraws the cards that changed.
+- Usage counts (confirmations) are reused for 30 seconds instead of reading
+  every dashboard each time.
+
 ## 2.0.2 — 19 September 2026
 
 ### Fixes

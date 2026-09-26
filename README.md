@@ -24,8 +24,10 @@ to [decluttering-card](https://github.com/custom-cards/decluttering-card).
     duplicate, copy, delete.
 - **Several cards per template**, side by side on a 12-column grid like a
   section. Set each card's width in the *Layout* tab of its editor.
-- **Manage templates** pop-up: each template with its preview, rename,
-  description, variables, delete, and the number of cards using it.
+- **Manage templates** pop-up: each template with its preview, rename (the cards
+  using it follow on every dashboard), duplicate, description, variables,
+  delete, where it is used (links to the views), export / import, and a
+  **trash** to restore deleted or changed templates.
 - **Templates stored in Home Assistant's system data**: usable on every
   dashboard, no hidden dashboard, included in Home Assistant backups, plus an
   automatic backup.
@@ -55,9 +57,8 @@ to [decluttering-card](https://github.com/custom-cards/decluttering-card).
 `/local/declutter-plus.js` (type *JavaScript module*).
 
 The loaded version and build number are shown at the bottom of the Declutter
-Plus editor (and in the browser console). When the editor opens, it checks for a
-newer file and offers **Reload**; the **Reload without cache** link next to the
-version does the same at any time.
+Plus editor (and in the browser console). After an update in HACS, the editor
+shows **Reload** (same as F5) as soon as the new version is installed.
 
 ## Quick start
 
@@ -87,7 +88,7 @@ original cards yourself if you only want to keep the Declutter Plus version.
 | New template | from Home | name, description, how to fill the template; cards are added from the preview and **Save** creates the template |
 | Choose a template | from Home or **Change template** | gallery with thumbnails and search |
 | This card | existing card | the template used, a **Manage my templates** button, and **this card's variable values only** (collapsed *Variables (optional)* block); **Change template**, **Manage templates** |
-| Manage templates | pop-up, from Home or This card | every template with its preview, number of cards and uses: rename, description, variables, delete; **Move to the system storage** for templates still stored in a dashboard |
+| Manage templates | pop-up, from Home or This card | every template with its preview, number of cards and uses: rename, duplicate, export, description, variables, where it is used, delete; **Export all**, **Import a file**, **Trash**; **Move to the system storage** for templates still stored in a dashboard |
 
 Once a template is chosen, or a valid name is entered on the New template
 screen, the preview on the right holds **Add card**, **Import a section** and
@@ -104,10 +105,32 @@ saves this card (template choice and variable values).
 | --- | --- |
 | Delete the Declutter Plus card from the dashboard (card menu) | Only this card is removed (Home Assistant offers *Undo*). The template is kept. |
 | In the preview, delete a card of the template | Removes it from the template, **for every card using it** (confirmation). |
-| In the preview, delete the last card, or **Delete** in *Manage templates* | Deletes the **template** (confirmation with the number of cards using it). |
+| In the preview, delete the last card, or **Delete** in *Manage templates* | Deletes the **template** (confirmation with the number of cards using it). It goes to the trash. |
 
-Renaming a template asks for confirmation too: other cards using the old name
-show *Template not found* until the template is chosen again.
+Renaming a template asks for confirmation: the Declutter Plus cards using it are
+updated to the new name on every dashboard (and inside other templates).
+decluttering-card cards are never changed. A dashboard in YAML mode cannot be
+updated: its cards show *Template not found* until the template is chosen again.
+
+### Trash
+
+The **Trash** block at the bottom of *Manage templates* keeps the last 20 deleted
+templates and replaced versions (the version before each editing session, so
+several quick changes keep only the version from before them). **Restore** puts
+a template back; if a template with that name exists, it is replaced after
+confirmation and the current version goes to the trash. The trash is stored in
+Home Assistant's system data, shared by all administrators.
+
+### Export and import
+
+- **Export** (one template) and **Export all** download a JSON file
+  (`declutter-plus-….json`), also readable as YAML.
+- **Import a file** reads a Declutter Plus export, a JSON object
+  `{ "decluttering_templates": { … } }`, or a JSON object `{ name: template }`.
+  Invalid entries are ignored. For names that already exist with a different
+  content, you choose: replace them (the current versions go to the trash) or
+  import them under a new name (`_import` suffix).
+- **Duplicate** creates a copy named `<name>_copy`.
 
 ## Variables
 
@@ -222,7 +245,8 @@ templates).
 - A template whose name already exists in Declutter Plus with a different
   content is copied with the `_decluttering` suffix.
 - Templates already copied are not offered again, even if you edit the copy,
-  unless the original decluttering-card template changes.
+  unless the original decluttering-card template changes. This is shared by all
+  administrators (Home Assistant system data).
 - **Later** asks again next time; tick **Don't ask again** to stop the offer
   (saved in your Home Assistant user data, on every device).
 - To use a copy, add a Declutter Plus card and choose the template.

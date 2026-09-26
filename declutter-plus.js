@@ -1,14 +1,14 @@
 /*
- * Declutter Plus — templates de cartes Lovelace réutilisables, stockés dans le
- * dashboard courant ou partagés entre dashboards, édités avec les popups natives
- * de Home Assistant. Compatible avec la syntaxe de decluttering-card.
+ * Declutter Plus — templates de cartes Lovelace réutilisables, stockés dans les
+ * données système de Home Assistant (tous les dashboards), édités avec les popups
+ * natives de Home Assistant. Compatible avec la syntaxe de decluttering-card.
  */
 (function () {
   "use strict";
 
-  const VERSION = "2.0.2";
+  const VERSION = "2.0.3";
   // repère de build, changé à chaque publication d'une même version (cache navigateur)
-  const BUILD = "2026-09-19.4";
+  const BUILD = "2026-09-26.1";
   const CARD_TAG = "declutter-plus-card";
   const PASTE_TAG = "declutter-plus-paste-card";
   const ELEMENT_TAG = "declutter-plus-element";
@@ -21,8 +21,14 @@
   const SHARED_DASHBOARD = "declutter-plus"; // ancien dashboard caché, identifiant de la bibliothèque
   const SYSTEM_KEY = "declutter_plus";
   const PREFS_KEY = "declutter_plus_prefs";
+  const DECL_COPIED_KEY = "declutter_plus_decluttering_copied";
   const DECLUTTERING_SUFFIX = "_decluttering";
   const SCAN_TTL_MS = 300000;
+  const USAGE_TTL_MS = 30000;
+  const TRASH_KEY = "declutter_plus_trash";
+  const TRASH_MAX = 20;
+  const TRASH_SESSION_MS = 600000; // une seule version précédente par template et par session
+  const EXPORT_FORMAT = "declutter-plus";
   const BACKUP_KEY = "declutter_plus_backup_";
   const TEMPLATES_KEY = "declutter_plus_templates";
   const LEGACY_KEY = "decluttering_templates";
@@ -35,14 +41,17 @@
   const NAME_RE = /^[A-Za-z0-9_-]+$/;
   const ENTITY_RE = /^[a-z0-9_]+\.[a-z0-9_]+$/;
   const CLIPBOARD_KEY = "dashboardCardClipboard";
+  const TEMPLATE_TYPES = ["custom:declutter-plus-card", "custom:declutter-plus-element", "custom:declutter-plus-row"];
   const MAX_VAR_PASSES = 10;
   const PREVIEW_LIMIT = 24;
+  const THUMB_CACHE_MAX = 60;
   const PREVIEW_REFRESH_MS = 60000;
   const DOM_GUARD = 20000;
   // HA réinitialise son suivi « modifié » après un chargement asynchrone
   const DIRTY_TICKS = 40;
   const DIRTY_TICK_MS = 50;
   const YAML_SYNC_TICKS = 6;
+  const UPDATE_CHECK_MS = 60000;
   const DIRTY_MARKER = "__declutter_plus_saved";
   const SAVE_HIDE_ID = "declutter-plus-hide-save";
   const CLOSE_TIMEOUT_MS = 1500;
@@ -51,7 +60,7 @@
   const STRINGS = {
     en: {
       cardName: "Declutter Plus",
-      cardDescription: "Reusable card templates for this dashboard or all dashboards, edited with Home Assistant's own card editors.",
+      cardDescription: "Reusable card templates, available on every dashboard and edited with Home Assistant's own card editors.",
       pasteName: "Declutter Plus: paste copied card",
       pasteDescription: "Turn the card you copied (card menu > Copy) into a reusable template.",
       templateNotFound: "Template not found: {name}",
@@ -67,7 +76,7 @@
       homeTitle: "Declutter Plus",
       homeIntro: "A template groups one or more cards that you build once and reuse on as many pages as you want. Edit it from any card that uses it: they all follow.",
       homePoint1: "Fill a template from the preview: pick a card, paste a copied card, or import a whole section with its containers.",
-      homePoint2: "Shared templates are available on every dashboard.",
+      homePoint2: "Templates are stored in Home Assistant's system data and available on every dashboard.",
       homePoint3: "Optional variables let you reuse a template with other entities.",
       homePoint4: "Original cards are never changed: a template is a copy.",
       homeCount: "{count} template(s) available",
@@ -78,9 +87,8 @@
       manageMine: "Manage my templates",
       save: "Save",
       optional: "(optional)",
-      updateAvailable: "A newer Declutter Plus file is available (v{version} · build {build}). Reload to use it.",
+      updateAvailable: "Declutter Plus v{version} (build {build}) is installed. Reload the page to use it.",
       reloadNow: "Reload",
-      reloadNoCache: "Reload without cache",
       back: "Back",
       cancel: "Cancel",
       createTitle: "New template",
@@ -104,7 +112,7 @@
       editHint: "Edit the cards of this template in the preview on the right: changes apply wherever it is used.",
       noVariablesCard: "This template has no variables. Add some from \"Manage templates\".",
       changeTemplate: "Change template",
-      confirmRename: "Rename template \"{old}\" to \"{name}\"? {usage}\nOther cards using the old name will show \"Template not found\" until the template is chosen again.",
+      confirmRename: "Rename template \"{old}\" to \"{name}\"? {usage}\nThe Declutter Plus cards using it are updated to the new name on every dashboard.",
       legacyFound: "{count} shared template(s) are still in the old storage dashboard (Declutter Plus 1.x). They keep working there.",
       legacyCopyHelp: "You can move them to Home Assistant's system data, the new storage: usable on every dashboard, updated live, included in backups. Once the copy is checked, the old storage dashboard is deleted.",
       legacyCopy: "Move to the new storage",
@@ -114,7 +122,7 @@
       legacyNotDeleted: "Templates copied to the new storage: {count}. The old storage dashboard was kept: the copy could not be checked or the dashboard could not be deleted. You can delete it yourself in Settings › Dashboards.",
       legacyCopied: "Templates moved to the new storage: {count}. The copy was checked and the old storage dashboard has been deleted.",
       declFound: "{count} decluttering-card template(s) found in {dashboards} dashboard(s). Copy them into Declutter Plus?",
-      declHelp: "They are copied to Declutter Plus shared templates. The original decluttering-card templates and cards are not changed and keep working; delete them yourself if you wish.",
+      declHelp: "They are copied to Declutter Plus templates (system storage). The original decluttering-card templates and cards are not changed and keep working; delete them yourself if you wish.",
       declCopy: "Copy into Declutter Plus",
       declLater: "Later",
       declNever: "Don't ask again",
@@ -146,10 +154,10 @@
       addVariable: "Make a setting variable…",
       removeVar: "Remove variable {name}",
       nonCardHelp: "This {kind} template is edited in YAML (code editor of this card).",
-      confirmDelete: "Delete the Declutter Plus template \"{name}\"?\n\nIt is stored {where} and may be used by other Declutter Plus cards. {usage}\nThose cards will show \"Template not found\" once it is deleted.\n\nThis cannot be undone.",
+      confirmDelete: "Delete the Declutter Plus template \"{name}\"?\n\nIt is stored {where} and may be used by other Declutter Plus cards. {usage}\nThose cards will show \"Template not found\" once it is deleted.\n\nIt can be restored from the trash (Manage templates).",
       confirmRemoveCard: "Remove this card from the Declutter Plus template \"{name}\"?\n\nThe template is stored {where}: the change applies to every Declutter Plus card using it. {usage}",
-      whereShared: "in shared storage (all dashboards)",
-      whereLocal: "in this dashboard",
+      whereShared: "in the system storage (all dashboards)",
+      whereLocal: "in this dashboard (old storage)",
       usageCount: "It is currently used by {cards} card(s) on {dashboards} dashboard(s).",
       usageUnknown: "Its use on other dashboards could not be checked.",
       confirmOverwrite: "Template \"{name}\" already exists there. Overwrite?",
@@ -159,13 +167,37 @@
       invalidName: "The name may only contain letters, digits, _ and -.",
       adminOnly: "Only administrators can edit templates.",
       dialogUnavailable: "Declutter Plus: the Home Assistant card editor could not be opened ({reason}).",
-      dashboardUnavailable: "This dashboard cannot be modified from here (YAML mode?). Use shared storage.",
+      dashboardUnavailable: "This dashboard cannot be modified from here (YAML mode?).",
       error: "Error: {message}",
+      duplicate: "Duplicate",
+      duplicated: "Template duplicated as \"{name}\".",
+      exportOne: "Export",
+      exportAll: "Export all",
+      importFile: "Import a file",
+      importDone: "{count} template(s) imported.",
+      importSkipped: "{count} invalid entry(ies) ignored.",
+      importNone: "No Declutter Plus or decluttering-card template found in this file.",
+      importConflict: "{count} template(s) already exist with a different content: {names}.\n\nOK: replace them (the current versions go to the trash).\nCancel: import them under a new name.",
+      usedIn: "Used in",
+      usedNowhere: "Not used on any dashboard.",
+      defaultDashboard: "Overview",
+      renamedCards: "Template renamed: {cards} card(s) updated on {dashboards} dashboard(s).",
+      renameFailed: "{failed} dashboard(s) could not be updated (YAML mode?): their cards show \"Template not found\".",
+      trashTitle: "Trash",
+      trashHelp: "Deleted templates and versions replaced by a change (the version before each editing session) can be restored. The last {max} entries are kept, shared by all administrators.",
+      trashEmpty: "The trash is empty.",
+      trashDeleted: "deleted",
+      trashModified: "previous version",
+      restore: "Restore",
+      restoredOne: "Template \"{name}\" restored.",
+      confirmRestore: "A template named \"{name}\" exists. Replace it with this version?\n\nThe current version goes to the trash.",
+      trashClear: "Empty the trash",
+      confirmTrashClear: "Empty the trash? Its templates can no longer be restored.",
       close: "Close"
     },
     fr: {
       cardName: "Declutter Plus",
-      cardDescription: "Templates de cartes réutilisables, pour ce dashboard ou tous les dashboards, édités avec les éditeurs de cartes de Home Assistant.",
+      cardDescription: "Templates de cartes réutilisables, disponibles sur tous les dashboards et édités avec les éditeurs de cartes de Home Assistant.",
       pasteName: "Declutter Plus : coller la carte copiée",
       pasteDescription: "Transforme la carte copiée (menu de la carte > Copier) en template réutilisable.",
       templateNotFound: "Template introuvable : {name}",
@@ -181,7 +213,7 @@
       homeTitle: "Declutter Plus",
       homeIntro: "Un template regroupe une ou plusieurs cartes, créées une fois et réutilisées sur autant de pages que vous voulez. Modifiez-le depuis n'importe quelle carte qui l'utilise : toutes suivent.",
       homePoint1: "Remplissez un template depuis l'aperçu : choisissez une carte, collez une carte copiée ou importez une section entière avec ses conteneurs.",
-      homePoint2: "Les templates partagés sont disponibles sur tous les dashboards.",
+      homePoint2: "Les templates sont stockés dans les données système de Home Assistant et disponibles sur tous les dashboards.",
       homePoint3: "Des variables facultatives permettent de réutiliser un template avec d'autres entités.",
       homePoint4: "Les cartes d'origine ne sont jamais modifiées : un template est une copie.",
       homeCount: "{count} template(s) disponible(s)",
@@ -192,9 +224,8 @@
       manageMine: "Gérer mes templates",
       save: "Enregistrer",
       optional: "(facultatif)",
-      updateAvailable: "Un fichier Declutter Plus plus récent est disponible (v{version} · build {build}). Rechargez pour l'utiliser.",
+      updateAvailable: "Declutter Plus v{version} (build {build}) est installé. Rechargez la page pour l'utiliser.",
       reloadNow: "Recharger",
-      reloadNoCache: "Recharger sans cache",
       back: "Retour",
       cancel: "Annuler",
       createTitle: "Nouveau template",
@@ -218,7 +249,7 @@
       editHint: "Modifiez les cartes de ce template dans l'aperçu à droite : les changements s'appliquent partout où il est utilisé.",
       noVariablesCard: "Ce template n'a pas de variable. Ajoutez-en depuis « Gérer les templates ».",
       changeTemplate: "Changer de template",
-      confirmRename: "Renommer le template « {old} » en « {name} » ? {usage}\nLes autres cartes qui utilisent l'ancien nom afficheront « Template introuvable » jusqu'à ce que le template soit à nouveau choisi.",
+      confirmRename: "Renommer le template « {old} » en « {name} » ? {usage}\nLes cartes Declutter Plus qui l'utilisent passent au nouveau nom sur tous les dashboards.",
       legacyFound: "{count} template(s) partagé(s) sont encore dans l'ancien dashboard de stockage (Declutter Plus 1.x). Ils continuent d'y fonctionner.",
       legacyCopyHelp: "Vous pouvez les déplacer dans les données système de Home Assistant, le nouveau stockage : utilisables sur tous les dashboards, mis à jour en direct, inclus dans les sauvegardes. Une fois la copie vérifiée, l'ancien dashboard de stockage est supprimé.",
       legacyCopy: "Déplacer vers le nouveau stockage",
@@ -228,7 +259,7 @@
       legacyNotDeleted: "Templates copiés dans le nouveau stockage : {count}. L'ancien dashboard de stockage a été conservé : la copie n'a pas pu être vérifiée ou le dashboard n'a pas pu être supprimé. Vous pouvez le supprimer vous-même dans Paramètres › Tableaux de bord.",
       legacyCopied: "Templates déplacés dans le nouveau stockage : {count}. La copie a été vérifiée et l'ancien dashboard de stockage a été supprimé.",
       declFound: "{count} template(s) decluttering-card trouvé(s) dans {dashboards} dashboard(s). Les copier dans Declutter Plus ?",
-      declHelp: "Ils sont copiés dans les templates partagés de Declutter Plus. Les templates et cartes decluttering-card d'origine ne sont pas modifiés et continuent de fonctionner ; supprimez-les vous-même si vous le souhaitez.",
+      declHelp: "Ils sont copiés dans les templates de Declutter Plus (stockage système). Les templates et cartes decluttering-card d'origine ne sont pas modifiés et continuent de fonctionner ; supprimez-les vous-même si vous le souhaitez.",
       declCopy: "Copier dans Declutter Plus",
       declLater: "Plus tard",
       declNever: "Ne plus demander",
@@ -260,10 +291,10 @@
       addVariable: "Rendre un réglage variable…",
       removeVar: "Retirer la variable {name}",
       nonCardHelp: "Ce template {kind} se modifie en YAML (éditeur de code de cette carte).",
-      confirmDelete: "Supprimer le template Declutter Plus « {name} » ?\n\nIl est stocké {where} et peut être utilisé par d'autres cartes Declutter Plus. {usage}\nCes cartes afficheront « Template introuvable » une fois le template supprimé.\n\nCette action est irréversible.",
+      confirmDelete: "Supprimer le template Declutter Plus « {name} » ?\n\nIl est stocké {where} et peut être utilisé par d'autres cartes Declutter Plus. {usage}\nCes cartes afficheront « Template introuvable » une fois le template supprimé.\n\nIl pourra être restauré depuis la corbeille (Gérer les templates).",
       confirmRemoveCard: "Retirer cette carte du template Declutter Plus « {name} » ?\n\nLe template est stocké {where} : la modification s'applique à toutes les cartes Declutter Plus qui l'utilisent. {usage}",
-      whereShared: "dans le stockage partagé (tous les dashboards)",
-      whereLocal: "dans ce dashboard",
+      whereShared: "dans le stockage système (tous les dashboards)",
+      whereLocal: "dans ce dashboard (ancien stockage)",
       usageCount: "Il est actuellement utilisé par {cards} carte(s) sur {dashboards} dashboard(s).",
       usageUnknown: "Son utilisation sur les autres dashboards n'a pas pu être vérifiée.",
       confirmOverwrite: "Le template « {name} » existe déjà à cet endroit. L'écraser ?",
@@ -273,8 +304,32 @@
       invalidName: "Le nom ne peut contenir que lettres, chiffres, _ et -.",
       adminOnly: "Seuls les administrateurs peuvent modifier les templates.",
       dialogUnavailable: "Declutter Plus : impossible d'ouvrir l'éditeur de cartes de Home Assistant ({reason}).",
-      dashboardUnavailable: "Ce dashboard ne peut pas être modifié d'ici (mode YAML ?). Utilisez le stockage partagé.",
+      dashboardUnavailable: "Ce dashboard ne peut pas être modifié d'ici (mode YAML ?).",
       error: "Erreur : {message}",
+      duplicate: "Dupliquer",
+      duplicated: "Template dupliqué sous le nom « {name} ».",
+      exportOne: "Exporter",
+      exportAll: "Tout exporter",
+      importFile: "Importer un fichier",
+      importDone: "{count} template(s) importé(s).",
+      importSkipped: "{count} entrée(s) invalide(s) ignorée(s).",
+      importNone: "Aucun template Declutter Plus ou decluttering-card dans ce fichier.",
+      importConflict: "{count} template(s) existent déjà avec un contenu différent : {names}.\n\nOK : les remplacer (les versions actuelles vont dans la corbeille).\nAnnuler : les importer sous un nouveau nom.",
+      usedIn: "Utilisé dans",
+      usedNowhere: "Utilisé sur aucun dashboard.",
+      defaultDashboard: "Aperçu",
+      renamedCards: "Template renommé : {cards} carte(s) mise(s) à jour sur {dashboards} dashboard(s).",
+      renameFailed: "{failed} dashboard(s) n'ont pas pu être mis à jour (mode YAML ?) : leurs cartes affichent « Template introuvable ».",
+      trashTitle: "Corbeille",
+      trashHelp: "Les templates supprimés et les versions remplacées par une modification (la version d'avant chaque session de modifications) peuvent être restaurés. Les {max} dernières entrées sont gardées, communes à tous les administrateurs.",
+      trashEmpty: "La corbeille est vide.",
+      trashDeleted: "supprimé",
+      trashModified: "version précédente",
+      restore: "Restaurer",
+      restoredOne: "Template « {name} » restauré.",
+      confirmRestore: "Un template nommé « {name} » existe. Le remplacer par cette version ?\n\nLa version actuelle va dans la corbeille.",
+      trashClear: "Vider la corbeille",
+      confirmTrashClear: "Vider la corbeille ? Ses templates ne pourront plus être restaurés.",
       close: "Fermer"
     }
   };
@@ -675,14 +730,8 @@
     }
   }
 
-  // Relit le fichier en contournant le cache : met aussi à jour le cache du navigateur.
-  let updateCheck = null;
-
-  function checkForUpdate() {
-    if (updateCheck) return updateCheck;
-    const url = scriptUrl();
-    if (!url || typeof fetch !== "function") return Promise.resolve(null);
-    updateCheck = fetch(url, { cache: "reload" })
+  function readVersion(url, init) {
+    return fetch(url, init)
       .then(function (response) {
         return response.ok ? response.text() : "";
       })
@@ -691,58 +740,38 @@
         const build = (text.match(/const BUILD = "([^"]+)"/) || [])[1];
         if (!version || !build) return null;
         return version !== VERSION || build !== BUILD ? { version: version, build: build } : null;
+      });
+  }
+
+  // Mise à jour installée par HACS : la ressource Lovelace pointe vers une autre
+  // adresse (?hacstag=…) que le fichier chargé. Sinon, on relit la même adresse
+  // hors cache HTTP (republication), ce qui rafraîchit aussi ce cache pour F5.
+  let updateCheck = null;
+  let updateCheckAt = 0;
+
+  function checkForUpdate(hass) {
+    if (updateCheck && Date.now() - updateCheckAt < UPDATE_CHECK_MS) return updateCheck;
+    const loaded = scriptUrl();
+    if (!loaded || typeof fetch !== "function") return Promise.resolve(null);
+    updateCheckAt = Date.now();
+    const resources = hass && typeof hass.callWS === "function" ? hass.callWS({ type: "lovelace/resources" }) : Promise.reject();
+    updateCheck = resources
+      .then(function (list) {
+        const entry = (Array.isArray(list) ? list : []).find(function (r) {
+          return r && typeof r.url === "string" && /declutter-plus\.js(\?|#|$)/.test(r.url);
+        });
+        return entry ? new URL(entry.url, location.href).href : null;
+      }, function () {
+        return null;
+      })
+      .then(function (registered) {
+        if (registered && registered !== loaded) return readVersion(registered);
+        return readVersion(loaded, { cache: "reload" });
       })
       .catch(function () {
         return null;
       });
     return updateCheck;
-  }
-
-  // Retire le fichier des caches du service worker de Home Assistant (Cache Storage),
-  // avec et sans paramètres d'adresse, puis le relit hors cache HTTP et recharge.
-  function clearWorkerCaches(url) {
-    if (typeof caches === "undefined" || !caches.keys) return Promise.resolve();
-    const path = url.split("?")[0].split("#")[0];
-    return caches
-      .keys()
-      .then(function (names) {
-        return Promise.all(
-          names.map(function (name) {
-            return caches.open(name).then(function (cache) {
-              return cache.keys().then(function (requests) {
-                return Promise.all(
-                  requests
-                    .filter(function (request) {
-                      return request.url.split("?")[0].split("#")[0] === path;
-                    })
-                    .map(function (request) {
-                      return cache.delete(request);
-                    })
-                );
-              });
-            });
-          })
-        );
-      })
-      .catch(function () {});
-  }
-
-  function reloadWithoutCache() {
-    const url = scriptUrl();
-    let chain = Promise.resolve();
-    if (url && typeof fetch === "function") {
-      const path = url.split("?")[0];
-      chain = clearWorkerCaches(url).then(function () {
-        return Promise.all(
-          [url, path].map(function (target) {
-            return fetch(target, { cache: "reload" }).catch(function () {});
-          })
-        );
-      });
-    }
-    chain.then(function () {
-      location.reload();
-    });
   }
 
   // ---------------------------------------------------------------------------
@@ -863,7 +892,9 @@
         return el.updateComplete;
       })
       .then(function () {
-        return el._layoutElement ? el : null;
+        if (el._layoutElement) return el;
+        el.remove();
+        return null;
       })
       .catch(function (e) {
         console.warn("[declutter-plus] proxy section failed", e);
@@ -1253,8 +1284,13 @@
       Promise.resolve(
         conn.subscribeMessage(
           function (event) {
-            const templates = readSystemTemplates(event);
-            if (!templates) return;
+            let templates = readSystemTemplates(event);
+            if (!templates) {
+              // clé effacée (autre onglet) : vider, sauf avant le chargement ou
+              // tant que l'ancien dashboard 1.x fait foi
+              if (!entry.loaded || entry.legacy || !Object.keys(entry.templates).length) return;
+              templates = {};
+            }
             entry.legacy = false;
             if (JSON.stringify(templates) === JSON.stringify(entry.templates)) return;
             entry.templates = templates;
@@ -1272,8 +1308,9 @@
   }
 
   // Versions 1.x : templates dans le dashboard caché « declutter-plus ». Tant que
-  // l'utilisateur ne les a pas copiés vers les données système, ils y restent lus
-  // et modifiés ; ce dashboard n'est jamais vidé ni supprimé par le plugin.
+  // l'utilisateur ne les a pas déplacés vers les données système, ils y restent lus
+  // et modifiés ; ce dashboard n'est supprimé qu'après une copie vérifiée
+  // (copyLegacyToSystem), à la demande de l'utilisateur.
   function readLegacyDashboard(hass, entry) {
     return hass.callWS({ type: "lovelace/config", url_path: entry.path }).then(
       function (config) {
@@ -1300,7 +1337,6 @@
     });
   }
 
-  // Copie (sans rien retirer) les templates de l'ancien dashboard vers les données système.
   // Migration 1.x : copie vers les données système, vérification par relecture,
   // puis suppression de l'ancien dashboard caché seulement si la copie est identique.
   // Résout { count, deleted }.
@@ -1349,13 +1385,29 @@
   }
 
   // Relit les templates frais et n'écrit que la clé de la bibliothèque.
-  function saveShared(hass, path, mutate) {
+  // Les templates retirés ou remplacés partent dans la corbeille, sauf les noms de
+  // opts.noTrash (ancien nom d'un renommage).
+  function saveShared(hass, path, mutate, opts) {
     const key = systemKey(path);
+    const noTrash = (opts && opts.noTrash) || [];
+    let trashed = [];
+    const tracked = function (templates) {
+      const before = clone(templates);
+      mutate(templates);
+      trashed = trashDiff(before, templates, noTrash);
+    };
+    const toTrash = function () {
+      if (!trashed.length) return;
+      addToTrash(hass, trashed).catch(function (e) {
+        console.warn("[declutter-plus] trash not saved", e);
+      });
+    };
     if (libraryEntry(path).legacy) {
       // pas encore copiés : on continue d'écrire dans l'ancien dashboard
-      return saveLegacyDashboard(hass, path, mutate)
+      return saveLegacyDashboard(hass, path, tracked)
         .then(function (templates) {
           writeBackup(hass, path, templates, true);
+          toTrash();
         })
         .then(function () {
           return loadLibrary(hass, path, true);
@@ -1365,9 +1417,10 @@
       .callWS({ type: "frontend/get_system_data", key: key })
       .then(function (result) {
         const templates = readSystemTemplates(result) || clone(libraryEntry(path).templates);
-        mutate(templates);
+        tracked(templates);
         return hass.callWS({ type: "frontend/set_system_data", key: key, value: { version: 1, templates: templates } }).then(function () {
           writeBackup(hass, path, templates, true);
+          toTrash();
         });
       })
       .then(function () {
@@ -1375,34 +1428,183 @@
       });
   }
 
+  // ---------------------------------------------------------------------------
+  // Corbeille (données système, commune aux administrateurs) : derniers templates
+  // supprimés et versions remplacées, restaurables depuis la gestion.
+
+  function trashDiff(before, after, noTrash) {
+    const at = new Date().toISOString();
+    const items = [];
+    Object.keys(before).forEach(function (name) {
+      if (noTrash.indexOf(name) !== -1) return;
+      if (!hasVar(after, name)) items.push({ name: name, raw: before[name], reason: "deleted", at: at });
+      else if (JSON.stringify(after[name]) !== JSON.stringify(before[name])) items.push({ name: name, raw: before[name], reason: "modified", at: at });
+    });
+    return items;
+  }
+
+  function readTrash(hass) {
+    return hass.callWS({ type: "frontend/get_system_data", key: TRASH_KEY }).then(
+      function (result) {
+        const value = result && result.value;
+        return isObject(value) && Array.isArray(value.items) ? value.items.filter(isObject) : [];
+      },
+      function () {
+        return [];
+      }
+    );
+  }
+
+  function writeTrash(hass, items) {
+    return hass.callWS({ type: "frontend/set_system_data", key: TRASH_KEY, value: { version: 1, items: items.slice(0, TRASH_MAX) } });
+  }
+
+  // Relit la corbeille fraîche puis ajoute en tête. Une version remplacée n'est
+  // gardée qu'une fois par session d'édition : celle d'avant les modifications.
+  function addToTrash(hass, added) {
+    return readTrash(hass).then(function (items) {
+      const now = Date.now();
+      let changed = false;
+      added.forEach(function (item) {
+        if (item.reason === "modified") {
+          const recent = items.some(function (x) {
+            return x.name === item.name && x.reason === "modified" && now - Date.parse(x.at) < TRASH_SESSION_MS;
+          });
+          if (recent) return;
+        }
+        items.unshift(Object.assign({ id: now.toString(36) + Math.random().toString(36).slice(2, 7) }, item));
+        changed = true;
+      });
+      return changed ? writeTrash(hass, items) : null;
+    });
+  }
+
+  function removeFromTrash(hass, id) {
+    return readTrash(hass).then(function (items) {
+      return writeTrash(
+        hass,
+        items.filter(function (x) {
+          return x.id !== id;
+        })
+      );
+    });
+  }
+
+  // Remplace, en place, le nom de template des cartes Declutter Plus de cette
+  // bibliothèque. Les cartes decluttering-card ne sont jamais touchées.
+  function renameTemplateRefs(root, oldName, newName, path) {
+    let count = 0;
+    const stack = [root];
+    let guard = 0;
+    while (stack.length && guard < DOM_GUARD) {
+      guard++;
+      const node = stack.pop();
+      if (node === null || typeof node !== "object") continue;
+      if (TEMPLATE_TYPES.indexOf(node.type) !== -1 && node.template === oldName && (node.library || SHARED_DASHBOARD) === path) {
+        node.template = newName;
+        count++;
+      }
+      Object.keys(node).forEach(function (k) {
+        stack.push(node[k]);
+      });
+    }
+    return count;
+  }
+
+  // Renommage : met à jour les cartes de tous les dashboards. Le dashboard courant
+  // passe par l'objet lovelace et les configs tenues par la boîte d'édition (HA les
+  // enregistre telles quelles) ; les autres par lovelace/config/save.
+  // Résout { cards, dashboards, failed }.
+  function renameCardsEverywhere(hass, oldName, newName, path, lovelace, extraConfigs) {
+    const result = { cards: 0, dashboards: 0, failed: 0 };
+    const known = isLovelace(lovelace) && lovelace.urlPath !== undefined;
+    const currentPath = known ? lovelace.urlPath || null : undefined;
+    const renameExtras = function () {
+      extraConfigs.forEach(function (c) {
+        if (!isObject(c) || (lovelace && c === lovelace.config)) return;
+        try {
+          renameTemplateRefs(c, oldName, newName, path);
+        } catch (e) {}
+      });
+    };
+    const counted = function (count) {
+      return function () {
+        result.cards += count;
+        result.dashboards++;
+      };
+    };
+    const failed = function () {
+      result.failed++;
+    };
+    const saveCurrent = function () {
+      const next = clone(lovelace.config);
+      const count = renameTemplateRefs(next, oldName, newName, path);
+      renameExtras();
+      if (!count) return null;
+      return Promise.resolve(lovelace.saveConfig(next)).then(counted(count), failed);
+    };
+    const saveOther = function (dashPath) {
+      return hass.callWS({ type: "lovelace/config", url_path: dashPath }).then(
+        function (config) {
+          if (!isObject(config)) return null;
+          const count = renameTemplateRefs(config, oldName, newName, path);
+          if (!count) return null;
+          return hass.callWS({ type: "lovelace/config/save", url_path: dashPath, config: config }).then(counted(count), failed);
+        },
+        function () {
+          return null; // dashboard vide ou illisible
+        }
+      );
+    };
+    return hass
+      .callWS({ type: "lovelace/dashboards/list" })
+      .then(function (list) {
+        const paths = [null].concat(
+          (Array.isArray(list) ? list : [])
+            .filter(function (d) {
+              return d.url_path !== SHARED_DASHBOARD;
+            })
+            .map(function (d) {
+              return d.url_path;
+            })
+        );
+        return Promise.all(
+          paths.map(function (dashPath) {
+            return known && dashPath === currentPath ? saveCurrent() : saveOther(dashPath);
+          })
+        );
+      })
+      .then(function () {
+        // dashboard courant non identifié : ses configs en mémoire suivent quand même
+        if (!known) renameExtras();
+        usageScan = null;
+        return result;
+      });
+  }
+
   // Enregistre dans le dashboard courant via l'objet lovelace (config en mémoire
   // à jour). La config tenue par la boîte d'édition est aussi mise à jour : HA
   // l'enregistre telle quelle et écraserait sinon les templates.
+  // Seule la clé Declutter Plus est écrite : decluttering_templates n'est jamais touché.
   function saveLocal(lovelace, extraConfigs, mutate) {
     if (!isLovelace(lovelace)) return Promise.reject(new Error("dashboard unavailable"));
     const next = Object.assign({}, lovelace.config);
     const local = listToObject(next[TEMPLATES_KEY]);
-    const legacy = listToObject(next[LEGACY_KEY]);
-    mutate(local, legacy);
+    mutate(local);
     const targets = [next].concat(
       extraConfigs.filter(function (c) {
         return isObject(c) && c !== lovelace.config;
       })
     );
-    [
-      [TEMPLATES_KEY, local],
-      [LEGACY_KEY, legacy]
-    ].forEach(function (pair) {
-      targets.forEach(function (target) {
-        try {
-          if (Object.keys(pair[1]).length) target[pair[0]] = pair[1];
-          else delete target[pair[0]];
-        } catch (e) {}
-      });
+    targets.forEach(function (target) {
+      try {
+        if (Object.keys(local).length) target[TEMPLATES_KEY] = local;
+        else delete target[TEMPLATES_KEY];
+      } catch (e) {}
     });
+    // la signature de chaque carte suffit : seules les cartes changées sont remontées
     return Promise.resolve(lovelace.saveConfig(next)).then(function () {
       liveCards.forEach(function (card) {
-        card._signature = null;
         card._build();
       });
     });
@@ -1478,8 +1680,6 @@
     return promise;
   }
 
-  // Templates decluttering-card pas encore copiés : absents de la bibliothèque, ou
-  // présents sous un autre contenu (copiés alors avec un suffixe).
   // Empreinte courte d'un template (mémoriser les copies sans stocker le contenu).
   function fingerprint(value) {
     const text = JSON.stringify(value) || "";
@@ -1488,6 +1688,8 @@
     return hash.toString(36) + "." + text.length;
   }
 
+  // Templates decluttering-card pas encore copiés : absents de la bibliothèque, ou
+  // présents sous un autre contenu (copiés alors avec un suffixe).
   function pendingDecluttering(scan, shared, copied) {
     const pending = {};
     copied = isObject(copied) ? copied : {};
@@ -1517,57 +1719,108 @@
     return hass.callWS({ type: "frontend/set_user_data", key: PREFS_KEY, value: prefs });
   }
 
-  // Compte, en un passage sur tous les dashboards, les cartes Declutter Plus par template.
-  function countAllTemplateUsages(hass) {
-    const types = ["custom:" + CARD_TAG, "custom:" + ELEMENT_TAG, "custom:" + ROW_TAG];
-    const collect = function (config) {
+  // Templates decluttering-card déjà copiés (nom -> empreinte), communs à tous les
+  // administrateurs : données système, comme les templates.
+  function readDeclCopied(hass) {
+    return hass.callWS({ type: "frontend/get_system_data", key: DECL_COPIED_KEY }).then(
+      function (result) {
+        const value = result && result.value;
+        return isObject(value) && isObject(value.copied) ? value.copied : {};
+      },
+      function () {
+        return {};
+      }
+    );
+  }
+
+  // Relit la valeur fraîche puis ajoute les nouvelles copies.
+  function addDeclCopied(hass, added) {
+    return readDeclCopied(hass).then(function (copied) {
+      return hass.callWS({
+        type: "frontend/set_system_data",
+        key: DECL_COPIED_KEY,
+        value: { version: 1, copied: Object.assign({}, copied, added) }
+      });
+    });
+  }
+
+  // Compte, en un passage sur tous les dashboards, les cartes Declutter Plus par
+  // template, avec les vues où elles sont (places : dashboard, vue, lien).
+  // Résultat gardé USAGE_TTL_MS (confirmations successives) ; force = recompter.
+  let usageScan = null;
+
+  function countAllTemplateUsages(hass, force) {
+    if (!force && usageScan && Date.now() - usageScan.at < USAGE_TTL_MS) return usageScan.promise;
+    const collect = function (node) {
       const found = {};
-      const stack = [config];
+      const stack = [node];
       let guard = 0;
       while (stack.length && guard < DOM_GUARD) {
         guard++;
-        const node = stack.pop();
-        if (node === null || typeof node !== "object") continue;
-        if (types.indexOf(node.type) !== -1 && typeof node.template === "string" && node.template) {
-          found[node.template] = (found[node.template] || 0) + 1;
+        const item = stack.pop();
+        if (item === null || typeof item !== "object") continue;
+        if (TEMPLATE_TYPES.indexOf(item.type) !== -1 && typeof item.template === "string" && item.template) {
+          found[item.template] = (found[item.template] || 0) + 1;
         }
-        Object.keys(node).forEach(function (k) {
-          stack.push(node[k]);
+        Object.keys(item).forEach(function (k) {
+          stack.push(item[k]);
         });
       }
       return found;
     };
-    return hass
+    const promise = hass
       .callWS({ type: "lovelace/dashboards/list" })
       .then(function (list) {
-        const paths = [null].concat(
-          (Array.isArray(list) ? list : [])
-            .filter(function (d) {
-              return d.url_path !== SHARED_DASHBOARD;
-            })
-            .map(function (d) {
-              return d.url_path;
-            })
+        const dashboards = [{ url_path: null, title: null }].concat(
+          (Array.isArray(list) ? list : []).filter(function (d) {
+            return d.url_path !== SHARED_DASHBOARD;
+          })
         );
         return Promise.all(
-          paths.map(function (path) {
-            return hass.callWS({ type: "lovelace/config", url_path: path }).then(collect, function () {
-              return {};
-            });
+          dashboards.map(function (dash) {
+            return hass.callWS({ type: "lovelace/config", url_path: dash.url_path }).then(
+              function (config) {
+                const views = isObject(config) && Array.isArray(config.views) ? config.views : [];
+                return views.map(function (view, index) {
+                  return {
+                    dashboard: dash.url_path,
+                    dashboardTitle: dash.title || null,
+                    view: (isObject(view) && (view.title || view.path)) || "#" + (index + 1),
+                    url: "/" + (dash.url_path || "lovelace") + "/" + ((isObject(view) && view.path) || index),
+                    found: collect(view)
+                  };
+                });
+              },
+              function () {
+                return [];
+              }
+            );
           })
         );
       })
       .then(function (perDashboard) {
         const usage = {};
-        perDashboard.forEach(function (found) {
-          Object.keys(found).forEach(function (name) {
-            usage[name] = usage[name] || { cards: 0, dashboards: 0 };
-            usage[name].cards += found[name];
-            usage[name].dashboards += 1;
+        perDashboard.forEach(function (views) {
+          const seen = {};
+          views.forEach(function (v) {
+            Object.keys(v.found).forEach(function (name) {
+              const u = (usage[name] = usage[name] || { cards: 0, dashboards: 0, places: [] });
+              u.cards += v.found[name];
+              if (!seen[name]) {
+                seen[name] = true;
+                u.dashboards += 1;
+              }
+              u.places.push({ dashboard: v.dashboard, dashboardTitle: v.dashboardTitle, view: v.view, url: v.url, cards: v.found[name] });
+            });
           });
         });
         return usage;
       });
+    usageScan = { at: Date.now(), promise: promise };
+    promise.catch(function () {
+      usageScan = null;
+    });
+    return promise;
   }
 
   function countTemplateUsages(hass, name) {
@@ -1784,6 +2037,8 @@
     shiftVars(ed, index + 1, -1);
     if (ed.card.cards.length === 1) {
       ed.card = ed.card.cards[0];
+      // carte unique : sa taille devient celle du template (comme replaceDraftCard)
+      if (isObject(ed.card.grid_options)) ed.grid_options = ed.card.grid_options;
       delete ed.card.grid_options;
       ed.vars.forEach(function (v) {
         v.path = v.path.slice(2);
@@ -1793,8 +2048,14 @@
   }
 
   function resizeDraftCard(ed, index, gridOptions) {
-    const card = isStack(ed.card) ? ed.card.cards[index] : null;
-    if (!isObject(card) || !isObject(gridOptions)) return false;
+    if (!isObject(gridOptions)) return false;
+    if (!isStack(ed.card)) {
+      // carte unique : sa taille est celle du template
+      ed.grid_options = Object.assign({}, ed.grid_options, gridOptions);
+      return true;
+    }
+    const card = ed.card.cards[index];
+    if (!isObject(card)) return false;
     ed.card.type = GRID_TYPE;
     card.grid_options = Object.assign({}, card.grid_options, gridOptions);
     return true;
@@ -1903,7 +2164,7 @@
       this._cards = [];
       if (this._observer) this._observer.disconnect();
       let skipped = 0;
-      this._config.cards.forEach((config, index) => {
+      this._config.cards.forEach((config) => {
         // mode édition du dashboard : les pop-ups fermées ne sont pas montrées
         if (this._preview && isBubblePopup(config)) {
           skipped++;
@@ -1913,21 +2174,23 @@
         cell.className = "dp-cell";
         // une carte à conditions est rendue comme hors édition : elle se masque si besoin
         const card = createHuiCard(config, this._hass, this._preview && !isHiddenOutsideEdit(config));
-        card.addEventListener("ll-rebuild", (ev) => {
-          if (card.localName === "hui-card") return;
+        const item = { el: cell, config: config, card: card };
+        // repli sans hui-card : la carte se recrée elle-même (écouteur sur la cellule)
+        cell.addEventListener("ll-rebuild", (ev) => {
+          if (item.card.localName === "hui-card") return;
           ev.stopPropagation();
           const fresh = helpers.createCardElement(config);
           if (this._hass) fresh.hass = this._hass;
-          cell.replaceChild(fresh, cell.firstChild);
-          this._cards[index] = fresh;
-          cells[index].card = fresh;
-          layoutGrid([cells[index]]);
+          cell.replaceChild(fresh, item.card);
+          this._cards[this._cards.indexOf(item.card)] = fresh;
+          item.card = fresh;
+          layoutGrid([item]);
         });
         if (this._hass) card.hass = this._hass;
         cell.appendChild(card);
         grid.appendChild(cell);
         this._cards.push(card);
-        cells.push({ el: cell, config: config, card: card });
+        cells.push(item);
       });
       root.appendChild(grid);
       layoutGrid(cells);
@@ -1991,9 +2254,20 @@
   // créé à la première carte ajoutée ou au clic sur Enregistrer de Home Assistant.
   const previewBus = { editors: [], pendingDraft: null, headless: null };
 
+  // Ne reconstruit que les cartes qui pointent vers l'ancien ou le nouveau nom,
+  // et seulement si le brouillon a changé (appelé à chaque rendu de la création).
+  let pendingKey = JSON.stringify(null);
+
   function setPendingDraft(draft) {
+    const key = JSON.stringify(draft ? [draft.name, draft.paste || null] : null);
     previewBus.pendingDraft = draft;
+    if (key === pendingKey) return;
+    const names = [JSON.parse(pendingKey), JSON.parse(key)].map(function (k) {
+      return k ? k[0] : null;
+    });
+    pendingKey = key;
     liveCards.forEach(function (card) {
+      if (!card._config || names.indexOf(card._config.template) === -1) return;
       card._signature = null;
       card._build();
     });
@@ -2479,10 +2753,16 @@
     _createChild(kind, config) {
       // picture-elements positionne l'hôte : on lui transfère le style du template
       const inner = Object.assign({}, config);
+      const host = this;
+      // retire les propriétés posées par le template précédent
+      (this._appliedStyle || []).forEach(function (prop) {
+        host.style.removeProperty(prop);
+      });
+      this._appliedStyle = [];
       if (isObject(inner.style)) {
-        const host = this;
         Object.keys(inner.style).forEach(function (prop) {
           host.style.setProperty(prop, inner.style[prop]);
+          host._appliedStyle.push(prop);
         });
         delete inner.style;
       }
@@ -2552,13 +2832,17 @@
     .tpl-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
     .tpl-head .grow { flex:1; min-width:140px; }
     .tpl-sub { font-size:12px; color:var(--secondary-text-color); }
-    .tpl-actions { display:flex; gap:14px; }
+    .tpl-actions { display:flex; flex-wrap:wrap; gap:4px 14px; }
+    .toolbar { display:flex; flex-wrap:wrap; gap:4px 18px; margin:6px 0 4px; }
+    ul.places { margin:4px 0 0; padding-left:20px; font-size:13px; line-height:1.6; }
+    ul.places a { color:var(--primary-color); text-decoration:none; }
+    .trash-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:6px 0; border-top:1px solid var(--divider-color); }
+    .trash-row .grow { flex:1; min-width:160px; }
     .link.danger { color:var(--error-color); }
     details.fold { border:1px solid var(--divider-color); border-radius:12px; padding:0 14px; margin-top:14px; }
     details.fold summary { cursor:pointer; padding:11px 0; font-size:14px; font-weight:500; }
     details.fold summary .opt { font-weight:400; color:var(--secondary-text-color); font-size:12px; }
     details.fold .fold-body { padding-bottom:12px; }
-    .version .link { font-size:11px; padding:0; }
     .head-row { display:flex; align-items:flex-end; justify-content:space-between; gap:8px; }
     .head-row .lbl { margin-bottom:4px; }
     button.small { font:inherit; font-size:12px; padding:3px 10px; border-radius:14px; cursor:pointer; margin-bottom:2px;
@@ -2606,17 +2890,18 @@
       this._previews = [];
       this._built = false;
       this._lastLang = null;
-      this._busy = false;
       this._thumbs = new Map();
       this._previewsAt = 0;
       this._librarySignature = null;
       this._backup = undefined;
       this._view = null; // écran choisi ; null = déduit de la config
+      this._busy = false; // écriture en cours
       this._draftCreate = null; // saisie de l'écran de création
       this._manageOpen = null; // template déplié dans l'écran de gestion
       this._usage = null; // utilisations par template (écran de gestion)
       this._update = null; // fichier plus récent sur le serveur
       this._folds = {}; // blocs déroulants ouverts
+      this._trash = undefined; // corbeille (undefined = à relire)
       this._decl = null; // templates decluttering-card à proposer, pour cette ouverture
       this._declHidden = false;
       // ne redessiner que si les templates ont vraiment changé
@@ -2656,7 +2941,7 @@
       if (first) {
         installDeleteGuard(hass);
         this._checkDecluttering(hass);
-        checkForUpdate().then((update) => {
+        checkForUpdate(hass).then((update) => {
           if (!update) return;
           this._update = update;
           this._render();
@@ -2767,6 +3052,8 @@
 
     _notify(text, type) {
       this._message = text ? { text: text, type: type } : null;
+      // mode YAML : pas de panneau, l'erreur passe par un toast
+      if (this._headless && text && type === "err") showToast(text);
       this._render();
     }
 
@@ -2775,6 +3062,7 @@
       if (view === VIEW_MANAGE) {
         // la gestion s'ouvre en popup, au-dessus de la fenêtre d'édition
         this._usage = null;
+        this._trash = undefined;
         this._openManage();
         return;
       }
@@ -2861,7 +3149,9 @@
       }
       if (this._update) {
         const reload = this._el("button", { class: "action primary", type: "button", text: t(lang, "reloadNow") });
-        reload.addEventListener("click", reloadWithoutCache);
+        reload.addEventListener("click", function () {
+          location.reload();
+        });
         root.appendChild(
           this._el("div", { class: "box offer" }, [
             this._el("div", { class: "help", text: tSub(lang, "updateAvailable", this._update) }),
@@ -2878,8 +3168,7 @@
       else root.appendChild(this._renderHome(lang));
       if (this._manage) this._renderManagePopup();
       // version chargée : repère simple quand le navigateur garde un ancien fichier
-      const reloadLink = this._link(t(lang, "reloadNoCache"), reloadWithoutCache);
-      root.appendChild(this._el("div", { class: "version" }, ["Declutter Plus v" + VERSION + " · build " + BUILD + " · ", reloadLink]));
+      root.appendChild(this._el("div", { class: "version", text: "Declutter Plus v" + VERSION + " · build " + BUILD }));
     }
 
     _fold(key, lang, titleKey, content) {
@@ -3157,10 +3446,16 @@
       box.appendChild(this._el("div", { class: "help", text: t(lang, "manageHelp") }));
       this._renderLegacy(box, lang);
       this._renderBackup(box, lang);
+      box.appendChild(
+        this._el("div", { class: "toolbar" }, [
+          this._link(t(lang, "exportAll"), () => this._exportTemplates(Object.keys(this._templates()).sort())),
+          this._link(t(lang, "importFile"), () => this._importFile())
+        ])
+      );
 
       if (this._usage === null) {
         this._usage = undefined;
-        countAllTemplateUsages(this._hass).then(
+        countAllTemplateUsages(this._hass, true).then(
           (usage) => {
             this._usage = usage;
             if (this._manage) this._renderManagePopup();
@@ -3173,10 +3468,7 @@
 
       const templates = this._templates();
       const names = Object.keys(templates).sort();
-      if (!names.length) {
-        box.appendChild(this._el("div", { class: "help", text: t(lang, "noTemplates") }));
-        return box;
-      }
+      if (!names.length) box.appendChild(this._el("div", { class: "help", text: t(lang, "noTemplates") }));
       names.forEach((name) => {
         const found = templates[name];
         const tpl = normalizeTemplate(found.raw);
@@ -3203,14 +3495,202 @@
                 this._manageEdit = null;
                 this._renderManagePopup();
               }),
-              this._link(t(lang, "remove"), () => this._deleteByName(name), "danger")
+              this._link(t(lang, "duplicate"), () => this._duplicateTemplate(name)),
+              this._link(t(lang, "exportOne"), () => this._exportTemplates([name])),
+              // original decluttering-card seul : rien à supprimer côté Declutter Plus
+              found.scope === SCOPE_LEGACY ? null : this._link(t(lang, "remove"), () => this._deleteByName(name), "danger")
             ])
           ])
         );
         if (open && tpl) row.appendChild(this._renderTemplateDetail(lang, { name: name, found: found }, tpl));
         box.appendChild(row);
       });
+      box.appendChild(this._renderTrash(lang));
       return box;
+    }
+
+    // --- Corbeille
+
+    _renderTrash(lang) {
+      if (this._trash === undefined) {
+        this._trash = null;
+        readTrash(this._hass).then((items) => {
+          this._trash = items;
+          if (this._manage) this._renderManagePopup();
+        });
+      }
+      const items = this._trash || [];
+      const body = this._el("div");
+      body.appendChild(this._el("div", { class: "help", text: tSub(lang, "trashHelp", { max: TRASH_MAX }) }));
+      if (!items.length) body.appendChild(this._el("div", { class: "help", text: t(lang, "trashEmpty") }));
+      items.forEach((item) => {
+        let date = item.at;
+        try {
+          date = new Date(item.at).toLocaleString(lang);
+        } catch (e) {}
+        body.appendChild(
+          this._el("div", { class: "trash-row" }, [
+            this._el("div", { class: "grow" }, [
+              this._el("div", { class: "name", text: item.name }),
+              this._el("div", { class: "tpl-sub", text: t(lang, item.reason === "modified" ? "trashModified" : "trashDeleted") + " · " + date })
+            ]),
+            this._link(t(lang, "restore"), () => this._restoreFromTrash(item))
+          ])
+        );
+      });
+      if (items.length) body.appendChild(this._el("div", { class: "links" }, [this._link(t(lang, "trashClear"), () => this._clearTrash(), "danger")]));
+      const title = t(lang, "trashTitle") + (items.length ? " (" + items.length + ")" : "");
+      const details = this._el("details", { class: "fold" });
+      details.open = !!this._folds.trash;
+      details.addEventListener("toggle", () => {
+        this._folds.trash = details.open;
+      });
+      details.appendChild(this._el("summary", { text: title }));
+      body.classList.add("fold-body");
+      details.appendChild(body);
+      return details;
+    }
+
+    _restoreFromTrash(item) {
+      const lang = this._lang();
+      if (!normalizeTemplate(item.raw)) return;
+      if (this._templateByName(item.name) && !window.confirm(tSub(lang, "confirmRestore", { name: item.name }))) return;
+      const hass = this._hass;
+      const chain = saveShared(hass, this._path(), function (lib) {
+        lib[item.name] = clone(item.raw);
+      }).then(function () {
+        return removeFromTrash(hass, item.id);
+      });
+      this._run(chain, tSub(lang, "restoredOne", { name: item.name }))
+        .then(() => {
+          this._trash = undefined;
+          this._manageEdit = null;
+          this._manageOpen = item.name;
+          this._render();
+        })
+        .catch(() => {
+          this._trash = undefined;
+        });
+    }
+
+    _clearTrash() {
+      if (!window.confirm(t(this._lang(), "confirmTrashClear"))) return;
+      this._run(writeTrash(this._hass, []), null)
+        .then(() => {
+          this._trash = undefined;
+          this._render();
+        })
+        .catch(function () {});
+    }
+
+    // --- Dupliquer, exporter, importer
+
+    _duplicateTemplate(name) {
+      const lang = this._lang();
+      const target = this._templateByName(name);
+      if (!target) return;
+      const copy = uniqueName(name + "_copy", this._templates());
+      const raw = clone(target.found.raw);
+      this._run(
+        saveShared(this._hass, this._path(), function (lib) {
+          lib[copy] = raw;
+        }),
+        tSub(lang, "duplicated", { name: copy })
+      )
+        .then(() => {
+          this._manageEdit = null;
+          this._manageOpen = copy;
+          this._render();
+        })
+        .catch(function () {});
+    }
+
+    // Fichier JSON (aussi lisible comme du YAML) : { format, version, templates }
+    _exportTemplates(names) {
+      const templates = this._templates();
+      const out = {};
+      names.forEach(function (name) {
+        if (templates[name]) out[name] = clone(templates[name].raw);
+      });
+      if (!Object.keys(out).length) return;
+      const data = { format: EXPORT_FORMAT, version: 1, exported_at: new Date().toISOString(), templates: out };
+      const blob = new Blob([JSON.stringify(data, null, 2) + "\n"], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "declutter-plus-" + (names.length === 1 ? names[0] : "templates") + "-" + new Date().toISOString().slice(0, 10) + ".json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () {
+        URL.revokeObjectURL(url);
+      }, 10000);
+    }
+
+    _importFile() {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".json,application/json";
+      input.addEventListener("change", () => {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        file.text().then(
+          (text) => this._importText(text),
+          (e) => this._notify(errorText(this._lang(), e), "err")
+        );
+      });
+      input.click();
+    }
+
+    // Accepte un export Declutter Plus, { decluttering_templates: … } ou { nom: template }.
+    _importText(text) {
+      const lang = this._lang();
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch (e) {
+        this._notify(errorText(lang, e), "err");
+        return;
+      }
+      let source = null;
+      if (isObject(data) && isObject(data.templates)) source = data.templates;
+      else if (isObject(data) && data[LEGACY_KEY] !== undefined) source = listToObject(data[LEGACY_KEY]);
+      else if (isObject(data)) source = data;
+      const valid = {};
+      let skipped = 0;
+      Object.keys(source || {}).forEach(function (name) {
+        if (NAME_RE.test(name) && normalizeTemplate(source[name])) valid[name] = source[name];
+        else skipped++;
+      });
+      const names = Object.keys(valid);
+      if (!names.length) {
+        this._notify(t(lang, "importNone"), "err");
+        return;
+      }
+      const existing = this._templates();
+      const conflicts = names.filter(function (name) {
+        return existing[name] && JSON.stringify(existing[name].raw) !== JSON.stringify(valid[name]);
+      });
+      const overwrite =
+        !conflicts.length ||
+        window.confirm(tSub(lang, "importConflict", { count: conflicts.length, names: conflicts.slice(0, 10).join(", ") + (conflicts.length > 10 ? "…" : "") }));
+      const taken = Object.assign({}, existing);
+      const chain = saveShared(this._hass, this._path(), function (lib) {
+        Object.assign(taken, lib);
+        names.forEach(function (name) {
+          let target = name;
+          if (!overwrite && conflicts.indexOf(name) !== -1) target = uniqueName(name + "_import", taken);
+          taken[target] = true;
+          lib[target] = clone(valid[name]);
+        });
+      });
+      const message = tSub(lang, "importDone", { count: names.length }) + (skipped ? " " + tSub(lang, "importSkipped", { count: skipped }) : "");
+      this._run(chain, message)
+        .then(() => {
+          this._trash = undefined;
+          this._render();
+        })
+        .catch(function () {});
     }
 
     // Brouillon de la popup de gestion : les changements (nom, description,
@@ -3276,10 +3756,34 @@
 
       box.appendChild(actions);
       refresh();
+      box.appendChild(this._renderPlaces(lang, target.name));
 
       if (target.name !== this._config.template) {
         box.appendChild(this._el("div", { class: "links" }, [this._link(t(lang, "useInCard"), () => this._select(target.name))]));
       }
+      return box;
+    }
+
+    // Dashboards et vues où le template est utilisé (liens ouverts dans un nouvel onglet)
+    _renderPlaces(lang, name) {
+      const box = this._el("div");
+      box.appendChild(this._el("h4", { text: t(lang, "usedIn") }));
+      if (!this._usage) {
+        box.appendChild(this._el("div", { class: "help", text: t(lang, "usageLoading") }));
+        return box;
+      }
+      const usage = this._usage[name];
+      if (!usage || !usage.places || !usage.places.length) {
+        box.appendChild(this._el("div", { class: "help", text: t(lang, "usedNowhere") }));
+        return box;
+      }
+      const list = this._el("ul", { class: "places" });
+      usage.places.forEach((place) => {
+        const dash = place.dashboardTitle || (place.dashboard ? place.dashboard : haLabel(this._hass, "panel.overview", lang, "defaultDashboard"));
+        const link = this._el("a", { href: place.url, target: "_blank", rel: "noopener", text: dash + " › " + place.view });
+        list.appendChild(this._el("li", null, [link, " · " + tSub(lang, "cardsInTemplate", { count: place.cards })]));
+      });
+      box.appendChild(list);
       return box;
     }
 
@@ -3295,12 +3799,30 @@
       const renamed = ed.name !== edit.name;
       if (renamed && this._templateByName(ed.name) && !window.confirm(tSub(lang, "confirmOverwrite", { name: ed.name }))) return;
       const write = () => {
-        this._run(this._writeDraft(ed), t(lang, "saved"))
+        let chain = this._writeDraft(ed);
+        if (renamed) {
+          const extra = [this.lovelace];
+          const dialog = activeEditDialog();
+          if (dialog && dialog._params && dialog._params.lovelaceConfig) extra.push(dialog._params.lovelaceConfig);
+          chain = chain.then(() => renameCardsEverywhere(this._hass, edit.name, ed.name, this._path(), this._lovelaceObj(), extra));
+        }
+        let result = null;
+        this._run(
+          chain.then(function (r) {
+            result = r;
+          }),
+          t(lang, "saved")
+        )
           .then(() => {
             if (renamed && this._config.template === edit.name) this._changed(Object.assign({}, this._config, { template: ed.name }));
             this._manageEdit = null;
             this._manageOpen = ed.name;
             this._usage = null;
+            if (result) {
+              const text = tSub(lang, "renamedCards", result) + (result.failed ? " " + tSub(lang, "renameFailed", result) : "");
+              this._notify(text, result.failed ? "err" : "ok");
+              return;
+            }
             this._render();
           })
           .catch(function () {});
@@ -3367,10 +3889,12 @@
     // À chaque ouverture (administrateur), sauf « Ne plus demander »
     _checkDecluttering(hass) {
       if (!isAdmin(hass)) return;
-      Promise.all([readPrefs(hass), scanDeclutteringTemplates(hass), loadLibrary(hass, this._path())])
-        .then(([prefs, scan]) => {
+      Promise.all([readPrefs(hass), scanDeclutteringTemplates(hass), readDeclCopied(hass), loadLibrary(hass, this._path())])
+        .then(([prefs, scan, copied]) => {
           if (prefs.skip_decluttering_import) return;
           this._prefs = prefs;
+          // anciennes copies notées dans les préférences de l'utilisateur (≤ 2.0.2)
+          this._declCopied = Object.assign({}, prefs.decluttering_copied, copied);
           this._decl = scan;
           this._render();
         })
@@ -3381,7 +3905,7 @@
 
     _renderDeclutteringOffer(root, lang) {
       if (!this._decl || this._declHidden || !isAdmin(this._hass)) return;
-      const pending = pendingDecluttering(this._decl, this._entry().templates, (this._prefs || {}).decluttering_copied);
+      const pending = pendingDecluttering(this._decl, this._entry().templates, this._declCopied);
       const count = Object.keys(pending).length;
       if (!count) return;
       const never = this._el("input", { type: "checkbox", id: "decl-never" });
@@ -3414,15 +3938,19 @@
           lib[target] = clone(pending[name]);
         });
       }).then(() => {
-        // mémorise les copies : même modifiée ensuite, une copie n'est plus reproposée
-        const prefs = Object.assign({}, this._prefs);
-        prefs.decluttering_copied = Object.assign({}, prefs.decluttering_copied);
+        // mémorise les copies pour tous les administrateurs : même modifiée
+        // ensuite, une copie n'est plus reproposée
+        const added = {};
         names.forEach(function (name) {
-          prefs.decluttering_copied[name] = fingerprint(pending[name]);
+          added[name] = fingerprint(pending[name]);
         });
-        if (never) prefs.skip_decluttering_import = true;
-        this._prefs = prefs;
-        return writePrefs(this._hass, prefs).catch(function () {});
+        this._declCopied = Object.assign({}, this._declCopied, added);
+        const writes = [addDeclCopied(this._hass, added).catch(function () {})];
+        if (never) {
+          this._prefs = Object.assign({}, this._prefs, { skip_decluttering_import: true });
+          writes.push(writePrefs(this._hass, this._prefs).catch(function () {}));
+        }
+        return Promise.all(writes);
       });
       this._declHidden = true;
       this._run(chain, tSub(lang, "declCopied", { count: names.length })).catch(function () {});
@@ -3532,7 +4060,7 @@
     }
 
     // Miniature d'un template : réutilisée tant que le template ne change pas, et
-    // créée seulement quand elle devient visible.
+    // créée seulement quand elle devient visible (puis rafraîchie avec hass).
     _thumbnail(name, tpl) {
       const config = renderTemplate(tpl, {}).config;
       const key = name + ":" + JSON.stringify(config);
@@ -3540,6 +4068,7 @@
       if (!scale) {
         scale = this._el("div", { class: "scale" });
         this._thumbs.set(key, scale);
+        this._trimThumbs();
         const build = () => {
           if (scale._built) return;
           scale._built = true;
@@ -3548,6 +4077,7 @@
             card.hass = this._hass;
             scale.appendChild(card);
             scale._card = card;
+            this._trackPreview(card);
           } catch (e) {}
         };
         if (typeof IntersectionObserver === "function") {
@@ -3557,22 +4087,28 @@
               build();
             }
           });
+          scale._observer = observer;
           observer.observe(scale);
         } else {
           build();
         }
       }
-      if (scale._card) this._previews.push(scale._card);
-      else this._pendingPreview(scale);
+      if (scale._card) this._trackPreview(scale._card);
       return scale;
     }
 
-    _pendingPreview(scale) {
-      // miniature construite plus tard : l'ajouter à la liste une fois créée
-      const check = () => {
-        if (scale._card && this._previews.indexOf(scale._card) === -1) this._previews.push(scale._card);
-      };
-      setTimeout(check, 500);
+    _trackPreview(card) {
+      if (this._previews.indexOf(card) === -1) this._previews.push(card);
+    }
+
+    // Cache borné : les plus anciennes miniatures sont oubliées
+    _trimThumbs() {
+      while (this._thumbs.size > THUMB_CACHE_MAX) {
+        const oldest = this._thumbs.keys().next().value;
+        const scale = this._thumbs.get(oldest);
+        if (scale && scale._observer) scale._observer.disconnect();
+        this._thumbs.delete(oldest);
+      }
     }
 
     _select(name) {
@@ -3678,69 +4214,69 @@
 
     _run(promise, successText) {
       const lang = this._lang();
-      this._busy = true;
+      this._setBusy(true);
       return Promise.resolve(promise).then(
         () => {
-          this._busy = false;
+          this._setBusy(false);
           this._notify(successText, "ok");
         },
         (err) => {
-          this._busy = false;
+          this._setBusy(false);
           this._notify(errorText(lang, err), "err");
           throw err;
         }
       );
     }
 
-    // Écrit le brouillon à sa portée cible, en retirant l'ancienne version si le
-    // nom ou la portée ont changé.
+    // Écriture en cours : panneau et popup de gestion inactifs (pas de double clic)
+    _setBusy(busy) {
+      this._busy = busy;
+      this.toggleAttribute("inert", busy);
+      this.style.opacity = busy ? "0.6" : "";
+      if (this._manage) this._manage.dialog.toggleAttribute("inert", busy);
+    }
+
+    // Écrit le brouillon dans le stockage système, en retirant l'ancienne version
+    // si le nom a changé ou si elle était dans l'ancien stockage local.
+    // Un template decluttering-card n'est jamais retiré de son dashboard.
     _writeDraft(ed) {
       const raw = draftToRaw(ed);
       const newName = ed.name;
-      const target = ed.scope;
       const origin = ed.originScope;
       const orig = ed.originalName;
       const lovelace = this._lovelaceObj();
       const extra = [this.lovelace];
       const dialog = activeEditDialog();
       if (dialog && dialog._params && dialog._params.lovelaceConfig) extra.push(dialog._params.lovelaceConfig);
-      const hass = this._hass;
-      const path = this._path();
-      // un template decluttering-card n'est jamais retiré de son dashboard (cartes d'origine)
       const leavesLocal = orig && origin === SCOPE_LOCAL;
-      if ((target === SCOPE_LOCAL || leavesLocal) && !lovelace) return Promise.reject(new Error("dashboard unavailable"));
-
-      let chain;
-      if (target === SCOPE_SHARED) {
-        chain = saveShared(hass, path, function (lib) {
-          if (origin === SCOPE_SHARED && orig && orig !== newName) delete lib[orig];
+      if (leavesLocal && !lovelace) return Promise.reject(new Error("dashboard unavailable"));
+      const path = this._path();
+      const renamed = origin === SCOPE_SHARED && orig && orig !== newName;
+      let chain = saveShared(
+        this._hass,
+        path,
+        function (lib) {
+          if (renamed) {
+            delete lib[orig];
+            // cartes Declutter Plus imbriquées dans d'autres templates
+            Object.keys(lib).forEach(function (k) {
+              renameTemplateRefs(lib[k], orig, newName, path);
+            });
+          }
           lib[newName] = raw;
-        });
-        if (leavesLocal) {
-          chain = chain.then(function () {
-            return saveLocal(lovelace, extra, function (local) {
-              delete local[orig];
-            });
+        },
+        { noTrash: renamed ? [orig] : [] }
+      );
+      if (leavesLocal) {
+        chain = chain.then(function () {
+          return saveLocal(lovelace, extra, function (local) {
+            delete local[orig];
           });
-        }
-      } else {
-        chain = saveLocal(lovelace, extra, function (local, legacy) {
-          if (orig && origin === SCOPE_LEGACY) delete legacy[orig];
-          if (orig && origin === SCOPE_LOCAL && orig !== newName) delete local[orig];
-          delete legacy[newName];
-          local[newName] = raw;
         });
-        if (orig && origin === SCOPE_SHARED) {
-          chain = chain.then(function () {
-            return saveShared(hass, path, function (lib) {
-              delete lib[orig];
-            });
-          });
-        }
       }
       return chain.then(function () {
         ed.originalName = newName;
-        ed.originScope = target;
+        ed.originScope = SCOPE_SHARED;
       });
     }
 
@@ -3748,52 +4284,6 @@
       if (scope === SCOPE_SHARED) return hasVar(this._entry().templates, name);
       const loc = localTemplates(this._dashConfig());
       return hasVar(loc.local, name) || hasVar(loc.legacy, name);
-    }
-
-    _updateTemplate(mutate, successText, name) {
-      const target = name ? this._templateByName(name) : this._current();
-      if (!target) return Promise.resolve();
-      const given = target.name === this._config.template ? this._config.variables : {};
-      const ed = draftFromTemplate(target.name, target.found, given);
-      mutate(ed);
-      return this._run(this._writeDraft(ed), successText || t(this._lang(), "saved")).catch(function () {});
-    }
-
-    _rename(oldName, name) {
-      const lang = this._lang();
-      const target = this._templateByName(oldName);
-      if (!target || !name || name === oldName) return;
-      if (!NAME_RE.test(name)) {
-        this._notify(t(lang, "invalidName"), "err");
-        return;
-      }
-      const given = oldName === this._config.template ? this._config.variables : {};
-      const ed = draftFromTemplate(target.name, target.found, given);
-      if (this._exists(name, ed.scope) && !window.confirm(tSub(lang, "confirmOverwrite", { name: name }))) {
-        this._render();
-        return;
-      }
-      // renommer casse les autres cartes qui utilisent l'ancien nom : confirmer
-      countTemplateUsages(this._hass, oldName)
-        .then(
-          (usage) => tSub(lang, "usageCount", usage),
-          () => t(lang, "usageUnknown")
-        )
-        .then((usage) => {
-          if (!window.confirm(tSub(lang, "confirmRename", { old: oldName, name: name, usage: usage }))) {
-            this._render();
-            return;
-          }
-          ed.name = name;
-          if (this._manageOpen === oldName) this._manageOpen = name;
-          this._run(this._writeDraft(ed), t(lang, "saved"))
-            .then(() => {
-              if (this._config.template === oldName) this._changed(Object.assign({}, this._config, { template: name }));
-              this._usage = null;
-              this._render();
-            })
-            .catch(function () {});
-        });
     }
 
     _move(name, scope) {
@@ -3820,6 +4310,7 @@
     _previewAction(action, payload) {
       const lang = this._lang();
       const index = payload && typeof payload.index === "number" ? payload.index : 0;
+      if (this._busy) return; // écriture en cours : ignorer le double clic
       if (!isAdmin(this._hass) && action !== "copy") {
         this._notify(t(lang, "adminOnly"), "err");
         return;
@@ -4075,9 +4566,8 @@
         ed = draftFromTemplate(current.name, current.found, this._config.variables);
       } else {
         const base = String(section.title).toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "section";
-        ed = draftFromCard(cards.shift(), uniqueName(base, this._templates()), this._defaultScope());
-        // une section se copie en grille, même avec une seule carte
-        if (cards.length) ensureStack(ed);
+        // une section se copie en grille, cartes telles quelles (largeur, visibilité)
+        ed = draftFromCard({ type: GRID_TYPE, cards: [] }, uniqueName(base, this._templates()), this._defaultScope());
       }
       cards.forEach(function (card) {
         const index = draftCards(ed).length;
@@ -4122,7 +4612,7 @@
         return;
       }
       const current = this._current();
-      if (!current) return;
+      if (!current || current.found.scope === SCOPE_LEGACY) return;
       this._confirmTemplate("confirmDelete", current).then((ok) => {
         if (ok) this._doDeleteTemplate(current);
       });
@@ -4130,7 +4620,7 @@
 
     _deleteByName(name) {
       const target = this._templateByName(name);
-      if (!target) return;
+      if (!target || target.found.scope === SCOPE_LEGACY) return;
       this._confirmTemplate("confirmDelete", target).then((ok) => {
         if (ok) this._doDeleteTemplate(target);
       });
@@ -4142,8 +4632,8 @@
       const dialog = activeEditDialog();
       const extra = [this.lovelace];
       if (dialog && dialog._params && dialog._params.lovelaceConfig) extra.push(dialog._params.lovelaceConfig);
-      // retire le nom de tous les stockages : sinon une autre copie (partagée ou
-      // decluttering-card) réapparaît dans la galerie
+      // retire le nom des stockages Declutter Plus (système et ancien stockage local) ;
+      // l'original decluttering-card n'est jamais touché
       const loc = localTemplates(this._dashConfig());
       const hass = this._hass;
       const path = this._path();
@@ -4156,11 +4646,15 @@
           });
         });
       }
-      if (hasVar(loc.local, name) || hasVar(loc.legacy, name)) {
+      if (hasVar(loc.local, name)) {
+        const inShared = hasVar(this._entry().templates, name);
         chain = chain.then(function () {
-          return saveLocal(lovelace, extra, function (local, legacy) {
+          return saveLocal(lovelace, extra, function (local) {
             delete local[name];
-            delete legacy[name];
+          }).then(function () {
+            if (!inShared) {
+              addToTrash(hass, [{ name: name, raw: loc.local[name], reason: "deleted", at: new Date().toISOString() }]).catch(function () {});
+            }
           });
         });
       }
@@ -4168,6 +4662,7 @@
         .then(() => {
           if (this._manageOpen === name) this._manageOpen = null;
           this._usage = null;
+          this._trash = undefined;
           if (this._config.template === name) {
             const next = Object.assign({}, this._config, { template: "" });
             delete next.variables;
