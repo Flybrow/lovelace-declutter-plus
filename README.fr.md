@@ -26,7 +26,8 @@ moderne et graphique de [decluttering-card](https://github.com/custom-cards/decl
   - **Importer une section** copie toutes les cartes et conteneurs d'une
     section.
   - Chaque carte du template a la barre d'édition de Home Assistant : modifier,
-    dupliquer, copier, supprimer.
+    dupliquer, copier, supprimer. Faites glisser une carte pour réorganiser les
+    cartes du template, comme dans une section.
 - **Plusieurs cartes par template**, côte à côte sur une grille de 12 colonnes
   comme une section. La largeur se règle dans l'onglet *Mise en page* de
   l'éditeur de chaque carte.
@@ -104,14 +105,15 @@ Declutter Plus.
 
 Dès qu'un template est choisi, ou qu'un nom valide est saisi sur l'écran de
 création, l'aperçu à droite contient **Ajouter une carte**, **Importer une
-section** et la barre d'édition de chaque carte. Sur les écrans d'accueil, de
+section** et la barre d'édition de chaque carte ; faites glisser une carte pour
+la déplacer (souris, ou appui long sur écran tactile). Sur les écrans d'accueil, de
 choix et de gestion, rien n'y est proposé et le bouton **Enregistrer** de Home
-Assistant est masqué : ces écrans font office de menu. Les modifications des cartes d'un template
-sont enregistrées immédiatement ; dans *Gérer les templates*, le nom, la
-description et les variables s'enregistrent avec le bouton **Enregistrer**, qui
-apparaît quand une valeur a changé ;
-le bouton *Enregistrer* de Home Assistant enregistre cette carte (choix du
-template et valeurs des variables).
+Assistant est masqué : ces écrans font office de menu. Les modifications des
+cartes d'un template sont enregistrées immédiatement ; dans *Gérer les
+templates*, le nom, la description et les variables s'enregistrent avec le
+bouton **Enregistrer**, qui apparaît quand une valeur a changé ; le bouton
+*Enregistrer* de Home Assistant enregistre cette carte (choix du template et
+valeurs des variables).
 
 ### Suppression
 
@@ -171,12 +173,16 @@ sauvegardes Home Assistant. Il n'y a pas de stockage à choisir.
 - Les templates sont aussi **sauvegardés automatiquement** dans les données
   utilisateur de l'administrateur ; s'ils étaient effacés, l'éditeur propose
   **Restaurer les templates**.
+- Les templates supprimés et les versions remplacées vont dans la **corbeille**
+  (données système aussi), restaurables depuis *Gérer les templates* (voir
+  [Corbeille](#corbeille)).
 - **Les templates encore stockés dans un dashboard** (versions précédentes)
   continuent de fonctionner. Dans *Gérer les templates*, **Déplacer vers le
   stockage système** les range au bon endroit ; les modifier les déplace aussi.
 - **Les templates decluttering-card** (`decluttering_templates`) ne sont jamais
   modifiés : les déplacer ou les modifier les copie dans le stockage système, et
-  la copie est ensuite utilisée.
+  la copie est ensuite utilisée. Un template présent uniquement dans
+  decluttering-card ne peut pas être supprimé depuis Declutter Plus.
 
 ### Mise à jour depuis la 1.x
 
@@ -196,7 +202,7 @@ est conservé et un message vous l'indique.
 | --- | --- | --- | --- |
 | `template` | texte | — | Nom du template |
 | `variables` | objet ou liste | `{}` | Valeurs des variables (liste compatible decluttering) |
-| `library` | texte | `declutter-plus` | Nom d'une bibliothèque de templates partagés séparée |
+| `library` | texte | `declutter-plus` | Nom d'une bibliothèque de templates séparée (clé `declutter_plus_<nom>` des données système) |
 | `paste` | config de carte | — | Posé par l'entrée « coller », retiré à la création du template |
 
 ```yaml
@@ -213,9 +219,11 @@ Aussi disponibles : `custom:declutter-plus-element` (picture-elements),
 
 ## Format des templates
 
-Les templates partagés sont dans la clé `declutter_plus` des données système ;
-les templates stockés dans un dashboard sont sous `declutter_plus_templates`
-dans sa configuration. L'éditeur écrit ce format pour vous :
+Les templates sont dans la clé `declutter_plus` des données système
+(`{ version: 1, templates: { nom: template } }`) ; ceux des versions précédentes
+stockés dans un dashboard sont sous `declutter_plus_templates` dans sa
+configuration. Chaque template a le format ci-dessous (le même dans les
+exports) ; l'éditeur l'écrit pour vous :
 
 ```yaml
 declutter_plus_templates:
@@ -257,7 +265,7 @@ declutter_plus_templates:
 **Proposition automatique** : à chaque ouverture de l'éditeur Declutter Plus par
 un administrateur, le plugin recherche des `decluttering_templates` dans tous les
 dashboards. S'il en trouve qui ne sont pas encore dans Declutter Plus, il propose
-de les **Copier dans Declutter Plus** (templates partagés).
+de les **Copier dans Declutter Plus** (stockage système).
 
 - Rien n'est modifié côté decluttering-card : ses templates et ses cartes
   continuent de fonctionner. Supprimez-les vous-même si vous le souhaitez.

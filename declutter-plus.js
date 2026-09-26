@@ -8,7 +8,7 @@
 
   const VERSION = "2.0.3";
   // repère de build, changé à chaque publication d'une même version (cache navigateur)
-  const BUILD = "2026-09-26.1";
+  const BUILD = "2026-09-26.2";
   const CARD_TAG = "declutter-plus-card";
   const PASTE_TAG = "declutter-plus-paste-card";
   const ELEMENT_TAG = "declutter-plus-element";
@@ -2047,6 +2047,25 @@
     return true;
   }
 
+  // Déplace une carte (glisser-déposer de l'aperçu) ; les chemins des variables suivent.
+  function moveDraftCard(ed, from, to) {
+    if (!isStack(ed.card)) return false;
+    const cards = ed.card.cards;
+    if (from === to || from < 0 || to < 0 || from >= cards.length || to >= cards.length) return false;
+    ed.card.type = GRID_TYPE;
+    const order = cards.map(function (c, i) {
+      return i;
+    });
+    order.splice(to, 0, order.splice(from, 1)[0]);
+    ed.card.cards = order.map(function (i) {
+      return cards[i];
+    });
+    ed.vars.forEach(function (v) {
+      if (v.path[0] === "cards") v.path = ["cards", order.indexOf(Number(v.path[1]))].concat(v.path.slice(2));
+    });
+    return true;
+  }
+
   function resizeDraftCard(ed, index, gridOptions) {
     if (!isObject(gridOptions)) return false;
     if (!isStack(ed.card)) {
@@ -2673,9 +2692,54 @@
           return { el: cell, config: configs[i], card: children[i] };
         });
         if (listType && listType !== "vertical-stack") layoutGrid(cells);
+        if (listType && cells.length > 1) frame = this._sortable(frame, cells);
       }
       this._frame = frame;
       this.shadowRoot.insertBefore(frame, this.shadowRoot.querySelector(".dp-add"));
+    }
+
+    // Réorganisation par glisser-déposer : ha-sortable de HA (souris et tactile),
+    // sinon glisser-déposer du navigateur. Les données sont réécrites puis l'aperçu
+    // redessiné (le DOM n'est pas gardé tel quel).
+    _sortable(frame, cells) {
+      const move = (from, to) => {
+        if (from === to) return;
+        previewAction("move", { config: this._config, index: from, to: to, hass: this._hass });
+      };
+      if (customElements.get("ha-sortable")) {
+        const sortable = document.createElement("ha-sortable");
+        sortable.style.display = "block";
+        sortable.draggableSelector = ".dp-cell";
+        sortable.options = { delay: 100, delayOnTouchOnly: true, invertedSwapThreshold: 0.7 };
+        sortable.addEventListener("item-moved", (ev) => {
+          ev.stopPropagation();
+          const detail = ev.detail || {};
+          move(detail.oldIndex, detail.newIndex);
+        });
+        sortable.appendChild(frame);
+        return sortable;
+      }
+      let dragged = -1;
+      cells.forEach(function (cell, i) {
+        cell.el.draggable = true;
+        cell.el.addEventListener("dragstart", function (ev) {
+          dragged = i;
+          if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "move";
+        });
+        cell.el.addEventListener("dragover", function (ev) {
+          if (dragged !== -1) ev.preventDefault();
+        });
+        cell.el.addEventListener("drop", function (ev) {
+          ev.preventDefault();
+          const from = dragged;
+          dragged = -1;
+          if (from !== -1) move(from, i);
+        });
+        cell.el.addEventListener("dragend", function () {
+          dragged = -1;
+        });
+      });
+      return frame;
     }
 
     _clear() {
@@ -4322,6 +4386,7 @@
       else if (action === "duplicate") this._duplicateCard(index);
       else if (action === "copy") this._copyCard(index);
       else if (action === "resize") this._resizeCard(index, payload.gridOptions);
+      else if (action === "move") this._moveCard(index, payload.to);
       else if (action === "importSection") this._chooseSection();
     }
 
@@ -4582,6 +4647,14 @@
           this._render();
         })
         .catch(function () {});
+    }
+
+    _moveCard(from, to) {
+      const current = this._current();
+      if (!current || typeof to !== "number") return;
+      const ed = draftFromTemplate(current.name, current.found, this._config.variables);
+      if (!moveDraftCard(ed, from, to)) return;
+      this._run(this._writeDraft(ed), null).catch(function () {});
     }
 
     _resizeCard(index, gridOptions) {

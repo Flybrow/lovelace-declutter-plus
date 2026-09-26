@@ -21,7 +21,8 @@ to [decluttering-card](https://github.com/custom-cards/decluttering-card).
     with its menus. Any card works, including custom cards such as Bubble Card.
   - **Import a section** copies every card and container of a dashboard section.
   - Each card of the template has Home Assistant's edit toolbar: edit,
-    duplicate, copy, delete.
+    duplicate, copy, delete. Drag a card to reorder the template's cards, as in
+    a section.
 - **Several cards per template**, side by side on a 12-column grid like a
   section. Set each card's width in the *Layout* tab of its editor.
 - **Manage templates** pop-up: each template with its preview, rename (the cards
@@ -92,12 +93,13 @@ original cards yourself if you only want to keep the Declutter Plus version.
 
 Once a template is chosen, or a valid name is entered on the New template
 screen, the preview on the right holds **Add card**, **Import a section** and
-the edit toolbar of each card. On the home, choose and manage screens, nothing
+the edit toolbar of each card; drag a card to move it (mouse, or long press on
+touch screens). On the home, choose and manage screens, nothing
 is offered there and Home Assistant's **Save** button is hidden: they act like a
 menu. Changes to a template's cards are saved immediately; in *Manage templates*,
 name, description and variables are saved with the **Save** button that appears
-when a value has changed; the *Save* button of Home Assistant
-saves this card (template choice and variable values).
+when a value has changed; the *Save* button of Home Assistant saves this card
+(template choice and variable values).
 
 ### Deleting
 
@@ -153,12 +155,15 @@ is no storage to choose.
 
 - Templates are also **backed up automatically** in the administrator's user
   data; if they are ever erased, the editor offers **Restore templates**.
+- Deleted templates and replaced versions go to the **trash** (system data too),
+  restorable from *Manage templates* (see [Trash](#trash)).
 - **Templates still stored in a dashboard** (earlier versions) keep working. In
   *Manage templates*, **Move to the system storage** moves them; editing one
   moves it too.
 - **decluttering-card templates** (`decluttering_templates`) are never changed:
   moving or editing one copies it to the system storage, and the copy is used
-  from then on.
+  from then on. A template that only exists in decluttering-card cannot be
+  deleted from Declutter Plus.
 
 ### Upgrading from 1.x
 
@@ -177,7 +182,7 @@ check fails, the old dashboard is kept and a message tells you.
 | --- | --- | --- | --- |
 | `template` | string | — | Template name |
 | `variables` | object or list | `{}` | Variable values (list form is decluttering-compatible) |
-| `library` | string | `declutter-plus` | Name of a separate shared template library |
+| `library` | string | `declutter-plus` | Name of a separate template library (system data key `declutter_plus_<name>`) |
 | `paste` | card config | — | Set by the paste entry, removed once the template is created |
 
 ```yaml
@@ -194,9 +199,11 @@ Also available: `custom:declutter-plus-element` (picture-elements),
 
 ## Template format
 
-Shared templates live in the system data key `declutter_plus`; templates stored
-in a dashboard live under `declutter_plus_templates` in its configuration. The
-editor writes this format for you:
+Templates live in the system data key `declutter_plus` (`{ version: 1,
+templates: { name: template } }`); templates of earlier versions stored in a
+dashboard live under `declutter_plus_templates` in its configuration. Each
+template has the format below (the same in exports); the editor writes it for
+you:
 
 ```yaml
 declutter_plus_templates:
@@ -237,8 +244,8 @@ declutter_plus_templates:
 
 **Automatic offer**: each time an administrator opens the Declutter Plus editor,
 the plugin looks for `decluttering_templates` in every dashboard. If some are not
-in Declutter Plus yet, it offers to **Copy into Declutter Plus** (shared
-templates).
+in Declutter Plus yet, it offers to **Copy into Declutter Plus** (system
+storage).
 
 - Nothing is changed on the decluttering-card side: its templates and cards keep
   working. Delete them yourself if you wish.

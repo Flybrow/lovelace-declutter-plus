@@ -19,6 +19,9 @@
 
 ### Changes
 
+- In the preview of the card editor, the cards of a template can be reordered
+  by dragging them, as in a section (mouse, or long press on touch screens).
+  Variables follow their card.
 - Update detection: after an update in HACS, the editor shows **Reload** as soon
   as the new version is installed (it compares the Lovelace resource with the
   loaded file). The **Reload without cache** link is removed.

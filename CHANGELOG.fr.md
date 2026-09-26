@@ -22,6 +22,9 @@
 
 ### Changements
 
+- Dans l'aperçu de l'éditeur de carte, les cartes d'un template se
+  réorganisent par glisser-déposer, comme dans une section (souris, ou appui
+  long sur écran tactile). Les variables suivent leur carte.
 - Détection des mises à jour : après une mise à jour dans HACS, l'éditeur
   affiche **Recharger** dès que la nouvelle version est installée (il compare la
   ressource Lovelace au fichier chargé). Le lien **Recharger sans cache** est
