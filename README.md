@@ -173,8 +173,15 @@ be edited) as long as you want.
 
 When you are ready, the home screen and *Manage templates* offer **Move to the
 new storage**. The templates are copied to Home Assistant's system data, the
-copy is read back and checked, and only then is the old dashboard deleted. If the
-check fails, the old dashboard is kept and a message tells you.
+copy is read back and checked, and only then is the old storage removed. If the
+check fails, nothing is removed and a message tells you.
+
+- The dashboard is deleted only if it is the storage dashboard created by
+  Declutter Plus 1.x (hidden from the sidebar, a single view holding only the
+  generated cards).
+- Otherwise, for example when the `library` option points to a regular
+  dashboard, only the `declutter_plus_templates` key is removed: the dashboard
+  and its views are kept.
 
 ## Card options
 

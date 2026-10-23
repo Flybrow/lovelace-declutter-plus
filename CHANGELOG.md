@@ -2,6 +2,20 @@
 
 🇫🇷 **[Version française](CHANGELOG.fr.md)**
 
+## 2.0.4 — 23 October 2026
+
+### Fixes
+
+- **Move to the new storage** (1.x templates) no longer deletes a regular
+  dashboard. When the `library` option pointed to a dashboard holding 1.x
+  templates, that whole dashboard and its views were deleted once the copy was
+  checked. The dashboard is now deleted only if it is the storage dashboard
+  created by Declutter Plus 1.x (hidden from the sidebar, a single view with
+  only the generated cards); otherwise, or when in doubt, only the
+  `declutter_plus_templates` key is removed. Thanks to @frenck for the report.
+- When nothing could be removed, the message no longer suggests deleting the
+  dashboard: it tells where the 1.x templates remain.
+
 ## 2.0.3 — 26 September 2026
 
 ### New in Manage templates

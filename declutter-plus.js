@@ -6,9 +6,9 @@
 (function () {
   "use strict";
 
-  const VERSION = "2.0.3";
+  const VERSION = "2.0.4";
   // repère de build, changé à chaque publication d'une même version (cache navigateur)
-  const BUILD = "2026-09-26.2";
+  const BUILD = "2026-10-23.1";
   const CARD_TAG = "declutter-plus-card";
   const PASTE_TAG = "declutter-plus-paste-card";
   const ELEMENT_TAG = "declutter-plus-element";
@@ -119,8 +119,9 @@
       moveToSystem: "Move to the system storage",
       localTemplateHelp: "This template is still stored in this dashboard (older storage). Move it to the system storage to use it on every dashboard; it will be removed from this dashboard. Editing it moves it too.",
       legacyTemplateHelp: "This template comes from decluttering-card. Moving it copies it to the system storage; the decluttering-card original is not changed.",
-      legacyNotDeleted: "Templates copied to the new storage: {count}. The old storage dashboard was kept: the copy could not be checked or the dashboard could not be deleted. You can delete it yourself in Settings › Dashboards.",
+      legacyNotDeleted: "Templates copied to the new storage: {count}. Nothing was removed from the dashboard \"{path}\": the copy could not be checked or the dashboard could not be changed (YAML mode?). Its 1.x templates are kept under the declutter_plus_templates key; delete the dashboard only if it is the old Declutter Plus storage dashboard.",
       legacyCopied: "Templates moved to the new storage: {count}. The copy was checked and the old storage dashboard has been deleted.",
+      legacyCleaned: "Templates moved to the new storage: {count}. The copy was checked and the templates were removed from the dashboard \"{path}\"; its views were kept.",
       declFound: "{count} decluttering-card template(s) found in {dashboards} dashboard(s). Copy them into Declutter Plus?",
       declHelp: "They are copied to Declutter Plus templates (system storage). The original decluttering-card templates and cards are not changed and keep working; delete them yourself if you wish.",
       declCopy: "Copy into Declutter Plus",
@@ -256,8 +257,9 @@
       moveToSystem: "Déplacer vers le stockage système",
       localTemplateHelp: "Ce template est encore stocké dans ce dashboard (ancien stockage). Déplacez-le vers le stockage système pour l'utiliser sur tous les dashboards ; il sera retiré de ce dashboard. Le modifier le déplace aussi.",
       legacyTemplateHelp: "Ce template vient de decluttering-card. Le déplacer le copie dans le stockage système ; l'original decluttering-card n'est pas modifié.",
-      legacyNotDeleted: "Templates copiés dans le nouveau stockage : {count}. L'ancien dashboard de stockage a été conservé : la copie n'a pas pu être vérifiée ou le dashboard n'a pas pu être supprimé. Vous pouvez le supprimer vous-même dans Paramètres › Tableaux de bord.",
+      legacyNotDeleted: "Templates copiés dans le nouveau stockage : {count}. Rien n'a été retiré du dashboard « {path} » : la copie n'a pas pu être vérifiée ou le dashboard n'a pas pu être modifié (mode YAML ?). Ses templates 1.x restent sous la clé declutter_plus_templates ; ne supprimez ce dashboard que s'il s'agit de l'ancien dashboard de stockage de Declutter Plus.",
       legacyCopied: "Templates déplacés dans le nouveau stockage : {count}. La copie a été vérifiée et l'ancien dashboard de stockage a été supprimé.",
+      legacyCleaned: "Templates déplacés dans le nouveau stockage : {count}. La copie a été vérifiée et les templates ont été retirés du dashboard « {path} » ; ses vues sont conservées.",
       declFound: "{count} template(s) decluttering-card trouvé(s) dans {dashboards} dashboard(s). Les copier dans Declutter Plus ?",
       declHelp: "Ils sont copiés dans les templates de Declutter Plus (stockage système). Les templates et cartes decluttering-card d'origine ne sont pas modifiés et continuent de fonctionner ; supprimez-les vous-même si vous le souhaitez.",
       declCopy: "Copier dans Declutter Plus",
@@ -1342,10 +1344,12 @@
   // Résout { count, deleted }.
   function copyLegacyToSystem(hass, path) {
     let templates = {};
+    let config = null;
     return hass
       .callWS({ type: "lovelace/config", url_path: path, force: true })
-      .then(function (config) {
-        templates = listToObject(isObject(config) ? config[TEMPLATES_KEY] : null);
+      .then(function (result) {
+        config = isObject(result) ? result : null;
+        templates = listToObject(config ? config[TEMPLATES_KEY] : null);
         return hass.callWS({ type: "frontend/set_system_data", key: systemKey(path), value: { version: 1, templates: templates } });
       })
       .then(function () {
@@ -1354,33 +1358,81 @@
       .then(function (result) {
         const copied = readSystemTemplates(result);
         const verified = !!copied && JSON.stringify(copied) === JSON.stringify(templates);
-        if (!verified) return false;
-        return deleteDashboardByPath(hass, path).then(
-          function () {
-            return true;
-          },
-          function (e) {
-            console.warn("[declutter-plus] old storage dashboard not deleted", e);
-            return false;
-          }
-        );
+        if (!verified) return "kept";
+        return removeOldStorage(hass, path, config).catch(function (e) {
+          console.warn("[declutter-plus] old storage not removed", e);
+          return "kept";
+        });
       })
-      .then(function (deleted) {
+      .then(function (outcome) {
         return loadLibrary(hass, path, true).then(function () {
-          return { count: Object.keys(templates).length, deleted: deleted };
+          return { count: Object.keys(templates).length, outcome: outcome };
         });
       });
   }
 
-  function deleteDashboardByPath(hass, path) {
+  // `library` peut viser un dashboard ordinaire : le dashboard n'est supprimé que
+  // s'il est sûrement celui créé par la 1.x ; dans tous les autres cas (doute,
+  // dashboard introuvable dans la liste), seule la clé des templates est retirée.
+  // Résout "deleted" ou "cleaned".
+  function removeOldStorage(hass, path, config) {
     return hass.callWS({ type: "lovelace/dashboards/list" }).then(function (list) {
       const dash = (Array.isArray(list) ? list : []).find(function (d) {
         return d.url_path === path;
       });
-      if (!dash) return null;
-      // suppression voulue : la confirmation de installDeleteGuard ne s'applique pas
-      guardBypass[dash.id] = true;
-      return hass.callWS({ type: "lovelace/dashboards/delete", dashboard_id: dash.id });
+      if (dash && dash.show_in_sidebar === false && isOwnStorageDashboard(config)) {
+        // suppression voulue : la confirmation de installDeleteGuard ne s'applique pas
+        guardBypass[dash.id] = true;
+        return hass.callWS({ type: "lovelace/dashboards/delete", dashboard_id: dash.id }).then(function () {
+          return "deleted";
+        });
+      }
+      return removeTemplatesKey(hass, path).then(function () {
+        return "cleaned";
+      });
+    });
+  }
+
+  // Dashboard de stockage créé par la 1.x : rien d'autre que `views` et la clé des
+  // templates, au plus une vue, et seulement les cartes générées : markdown, titre
+  // au nom d'un template, carte Declutter Plus { type, template[, library] } d'un
+  // template de ce dashboard. Au moindre écart : false (dashboard gardé).
+  function isOwnStorageDashboard(config) {
+    if (!isObject(config)) return false;
+    const keys = Object.keys(config).filter(function (k) {
+      return k !== "views" && k !== TEMPLATES_KEY;
+    });
+    if (keys.length || !Array.isArray(config.views) || config.views.length > 1) return false;
+    const names = Object.keys(listToObject(config[TEMPLATES_KEY]));
+    const generated = function (card) {
+      if (!isObject(card)) return false;
+      if (card.type === "markdown") return true;
+      if (card.type === "heading") return names.indexOf(card.heading) !== -1;
+      if (card.type !== "custom:" + CARD_TAG || names.indexOf(card.template) === -1) return false;
+      return Object.keys(card).every(function (k) {
+        return k === "type" || k === "template" || k === "library";
+      });
+    };
+    return config.views.every(function (view) {
+      if (!isObject(view) || (view.badges && view.badges.length)) return false;
+      const cards = (Array.isArray(view.cards) ? view.cards : []).concat(
+        (Array.isArray(view.sections) ? view.sections : []).reduce(function (acc, section) {
+          // section sans cartes : vide si c'est une grille, inconnue sinon (refusée)
+          if (isObject(section) && Array.isArray(section.cards)) return acc.concat(section.cards);
+          return isObject(section) && section.type === "grid" ? acc : acc.concat([null]);
+        }, [])
+      );
+      return cards.every(generated);
+    });
+  }
+
+  // Retire uniquement la clé des templates 1.x d'un dashboard (vues conservées).
+  function removeTemplatesKey(hass, path) {
+    return hass.callWS({ type: "lovelace/config", url_path: path, force: true }).then(function (config) {
+      if (!isObject(config) || !(TEMPLATES_KEY in config)) return null;
+      const next = Object.assign({}, config);
+      delete next[TEMPLATES_KEY];
+      return hass.callWS({ type: "lovelace/config/save", url_path: path, config: next });
     });
   }
 
@@ -4032,7 +4084,13 @@
           this._link(t(lang, "legacyCopy"), () => {
             this._run(copyLegacyToSystem(this._hass, entry.path), null)
               .then((result) =>
-                this._notify(tSub(lang, result.deleted ? "legacyCopied" : "legacyNotDeleted", { count: result.count }), result.deleted ? "ok" : "err")
+                this._notify(
+                  tSub(lang, result.outcome === "deleted" ? "legacyCopied" : result.outcome === "cleaned" ? "legacyCleaned" : "legacyNotDeleted", {
+                    count: result.count,
+                    path: entry.path
+                  }),
+                  result.outcome === "kept" ? "err" : "ok"
+                )
               )
               .catch(function () {});
           })

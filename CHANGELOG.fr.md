@@ -2,6 +2,21 @@
 
 🇬🇧 **[English version](CHANGELOG.md)**
 
+## 2.0.4 — 23 octobre 2026
+
+### Corrections
+
+- **Déplacer vers le nouveau stockage** (templates 1.x) ne supprime plus un
+  dashboard ordinaire. Quand l'option `library` visait un dashboard contenant
+  des templates 1.x, ce dashboard entier et ses vues étaient supprimés une fois
+  la copie vérifiée. Le dashboard n'est désormais supprimé que s'il s'agit du
+  dashboard de stockage créé par Declutter Plus 1.x (absent de la barre
+  latérale, une seule vue avec uniquement les cartes générées) ; sinon, ou en
+  cas de doute, seule la clé `declutter_plus_templates` est retirée. Merci à
+  @frenck pour le signalement.
+- Si rien n'a pu être retiré, le message ne conseille plus de supprimer le
+  dashboard : il indique où restent les templates 1.x.
+
 ## 2.0.3 — 26 septembre 2026
 
 ### Nouveau dans Gérer les templates

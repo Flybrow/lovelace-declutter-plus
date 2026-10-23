@@ -193,8 +193,15 @@ dashboard (et restent modifiables) aussi longtemps que vous le souhaitez.
 Quand vous êtes prêt, l'écran d'accueil et *Gérer les templates* proposent
 **Déplacer vers le nouveau stockage**. Les templates sont copiés dans les données
 système de Home Assistant, la copie est relue et vérifiée, et seulement ensuite
-l'ancien dashboard est supprimé. Si la vérification échoue, l'ancien dashboard
-est conservé et un message vous l'indique.
+l'ancien stockage est retiré. Si la vérification échoue, rien n'est retiré et un
+message vous l'indique.
+
+- Le dashboard n'est supprimé que s'il s'agit du dashboard de stockage créé par
+  Declutter Plus 1.x (absent de la barre latérale, une seule vue, qui ne contient
+  que les cartes générées).
+- Sinon, par exemple quand l'option `library` vise un dashboard ordinaire, seule
+  la clé `declutter_plus_templates` est retirée : le dashboard et ses vues sont
+  conservés.
 
 ## Options de la carte
 
