@@ -2,6 +2,77 @@
 
 🇫🇷 **[Version française](CHANGELOG.fr.md)**
 
+## 2.0.5 — 25 December 2026
+
+### Home Assistant 2026.11 and later
+
+- **Add card** works again in a template: the card picker no longer opened, and a
+  card then added to the dashboard could be written to the template.
+- **Copy** really copies a card of the template (the *Card copied* message was
+  shown for nothing), **Cut** works again, and **Paste**, new in Home Assistant,
+  adds the copied card after the chosen one.
+- The thumbnails of *Manage templates* show every native card again (button,
+  gauge, Markdown… were empty).
+
+### Card editor
+
+- Closing the editor of a template's card with Escape, a click outside or the Back
+  button returns to the Declutter Plus card, like **Cancel** (everything closed,
+  and the old window could come back later). This also applies to a template
+  inside a template and inside a Bubble Card pop-up.
+- Escape in *Manage templates* or *Import a section* only closes that window (the
+  card editor closed too).
+- Declutter Plus card placed in a stack: editing a card of the template after
+  changing a variable no longer replaces the whole stack (the other cards were
+  lost), and creating a template there works.
+- A card that could not be added (connection lost…) is no longer added twice when
+  you try again; the error is also shown for a suggested card.
+- In YAML mode, **Save as template** links the card to the new template.
+- The pasted card (`paste`) is removed from the configuration once the template is
+  created by its name.
+- Deleting the only card of a decluttering-card template explains why it is not
+  possible (nothing happened).
+
+### Variables
+
+- A variable set on a list row (entities card, glance…) follows its row when
+  another one is added, removed or moved (it slid to the next row). If its row is
+  removed, a message names the variable.
+- The label and picker of a variable used only in `grid_options` are no longer
+  lost when the template is edited.
+- The title of an older `vertical-stack` template is kept when it is converted to
+  the grid.
+
+### Manage templates
+
+- **Trash**: an import or a restore always keeps the version it replaces (it was
+  lost if the template had just been edited). The last 20 **operations** are kept:
+  an import that replaces more than 20 templates loses none of them.
+- If the trash cannot be saved, the template is neither changed nor deleted, and a
+  message tells you (it was deleted without a copy).
+- Editing or deleting a template still stored in a dashboard puts its version in
+  the trash, even if the system storage has one with the same name.
+- **Restore** puts a template back into the library it came from (`library`
+  option), not into the one of the open card.
+- **Import a file**: saving a template left open in the list afterwards no longer
+  erases the imported version.
+- **Renaming** updates every card of very large dashboards (the last ones were
+  skipped, without a message). Dashboards that could not be updated are named, and
+  nothing is renamed if their list cannot be read.
+- **Uses**: a count that failed or is incomplete is reported (it showed 0), and a
+  customized default dashboard is no longer counted twice.
+- **Move to the new storage** (1.x templates), started again from another tab, no
+  longer empties the templates already moved.
+
+### Display
+
+- While the connection is lost, cards keep the templates already read. If none
+  could be read, they say so instead of showing *Template not found*, then recover
+  on their own.
+- Connection errors are readable (*[object Object]* was shown).
+- A template that contains itself shows a message (the page froze).
+- A card whose `library` option is changed follows the changes of its new library.
+
 ## 2.0.4 — 23 October 2026
 
 ### Fixes

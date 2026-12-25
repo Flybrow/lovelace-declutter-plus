@@ -2,6 +2,80 @@
 
 🇬🇧 **[English version](CHANGELOG.md)**
 
+## 2.0.5 — 25 décembre 2026
+
+### Home Assistant 2026.11 et plus récent
+
+- **Ajouter une carte** fonctionne à nouveau dans un template : le sélecteur de
+  cartes ne s'ouvrait plus, et une carte ajoutée ensuite au dashboard pouvait être
+  écrite dans le template.
+- **Copier** une carte du template la copie vraiment (le message « Carte copiée »
+  s'affichait pour rien), **Couper** fonctionne à nouveau, et **Coller**, nouveau
+  dans Home Assistant, ajoute la carte copiée après celle choisie.
+- Les miniatures de *Gérer les templates* affichent à nouveau toutes les cartes
+  natives (bouton, jauge, Markdown… étaient vides).
+
+### Éditeur de carte
+
+- Fermer l'éditeur d'une carte du template avec Échap, un clic à côté ou le bouton
+  Retour ramène à la carte Declutter Plus, comme **Annuler** (tout se fermait, et
+  l'ancienne fenêtre pouvait réapparaître plus tard). Cela vaut aussi pour un
+  template dans un template et dans une pop-up Bubble Card.
+- Échap dans *Gérer les templates* ou *Importer une section* ne ferme plus que
+  cette fenêtre (l'éditeur de carte se fermait aussi).
+- Carte Declutter Plus placée dans une pile : modifier une carte du template après
+  avoir changé une variable ne remplace plus toute la pile (les autres cartes
+  étaient perdues), et y créer un template fonctionne.
+- Une carte dont l'ajout a échoué (connexion coupée…) n'est plus ajoutée deux fois
+  quand on réessaie ; l'erreur s'affiche aussi pour une carte suggérée.
+- En mode YAML, **Enregistrer comme template** relie la carte au nouveau template.
+- La carte collée (`paste`) est retirée de la configuration une fois le template
+  créé par son nom.
+- Supprimer la seule carte d'un template decluttering-card explique pourquoi c'est
+  impossible (rien ne se passait).
+
+### Variables
+
+- Une variable posée sur une ligne de liste (carte entités, coup d'œil…) suit sa
+  ligne quand une autre est ajoutée, retirée ou déplacée (elle passait à la ligne
+  suivante). Si sa ligne est supprimée, un message donne le nom de la variable.
+- Le libellé et le sélecteur d'une variable utilisée seulement dans
+  `grid_options` ne sont plus perdus quand le template est modifié.
+- Le titre d'un ancien template `vertical-stack` est conservé quand il est
+  converti en grille.
+
+### Gérer les templates
+
+- **Corbeille** : un import ou une restauration garde toujours la version
+  remplacée (elle était perdue si le template venait d'être modifié). Les 20
+  dernières **opérations** sont gardées : un import qui remplace plus de 20
+  templates n'en perd aucun.
+- Si la corbeille ne peut pas être enregistrée, le template n'est ni modifié ni
+  supprimé, et un message l'indique (il était supprimé sans copie).
+- Modifier ou supprimer un template encore stocké dans un dashboard met sa version
+  dans la corbeille, même si le stockage système en a un du même nom.
+- **Restaurer** remet un template dans sa bibliothèque d'origine (option
+  `library`), et non dans celle de la carte ouverte.
+- **Importer un fichier** : enregistrer ensuite un template resté ouvert dans la
+  liste n'efface plus la version importée.
+- **Renommer** met à jour toutes les cartes des très grands dashboards (les
+  dernières étaient oubliées, sans message). Les dashboards qui n'ont pas pu être
+  mis à jour sont nommés, et rien n'est renommé si leur liste est illisible.
+- **Utilisations** : un comptage impossible ou incomplet est signalé (il affichait
+  0), et un dashboard par défaut personnalisé n'est plus compté deux fois.
+- **Déplacer vers le nouveau stockage** (templates 1.x), relancé depuis un autre
+  onglet, ne vide plus les templates déjà déplacés.
+
+### Affichage
+
+- Pendant une coupure de connexion, les cartes gardent les templates déjà lus. Si
+  aucun n'a pu l'être, elles l'expliquent au lieu d'afficher « Template
+  introuvable », puis se rétablissent seules.
+- Les erreurs de connexion sont lisibles (« [object Object] » s'affichait).
+- Un template qui se contient lui-même affiche un message (la page se bloquait).
+- Une carte dont on change l'option `library` suit les modifications de sa
+  nouvelle bibliothèque.
+
 ## 2.0.4 — 23 octobre 2026
 
 ### Corrections

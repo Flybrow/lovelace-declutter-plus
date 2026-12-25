@@ -26,8 +26,9 @@ moderne et graphique de [decluttering-card](https://github.com/custom-cards/decl
   - **Importer une section** copie toutes les cartes et conteneurs d'une
     section.
   - Chaque carte du template a la barre d'édition de Home Assistant : modifier,
-    dupliquer, copier, supprimer. Faites glisser une carte pour réorganiser les
-    cartes du template, comme dans une section.
+    dupliquer, copier, couper, supprimer (et coller à partir de Home Assistant
+    2026.11). Faites glisser une carte pour réorganiser les cartes du template,
+    comme dans une section.
 - **Plusieurs cartes par template**, côte à côte sur une grille de 12 colonnes
   comme une section. La largeur se règle dans l'onglet *Mise en page* de
   l'éditeur de chaque carte.
@@ -120,24 +121,32 @@ valeurs des variables).
 | Action | Effet |
 | --- | --- |
 | Supprimer la carte Declutter Plus du dashboard (menu de la carte) | Seule cette carte disparaît (Home Assistant propose *Annuler*). Le template est conservé. |
-| Dans l'aperçu, supprimer une carte du template | La retire du template, **pour toutes les cartes qui l'utilisent** (confirmation). |
+| Dans l'aperçu, supprimer ou couper une carte du template | La retire du template, **pour toutes les cartes qui l'utilisent** (confirmation). |
 | Dans l'aperçu, supprimer la dernière carte, ou **Supprimer** dans *Gérer les templates* | Supprime le **template** (confirmation avec le nombre de cartes qui l'utilisent). Il va dans la corbeille. |
 
 Renommer un template demande confirmation : les cartes Declutter Plus qui
 l'utilisent passent au nouveau nom sur tous les dashboards (et dans les autres
 templates). Les cartes decluttering-card ne sont jamais modifiées. Un dashboard
-en mode YAML ne peut pas être mis à jour : ses cartes affichent *Template
-introuvable* jusqu'à ce que le template soit à nouveau choisi.
+en mode YAML, ou illisible à ce moment-là, ne peut pas être mis à jour : un
+message donne son nom, et ses cartes affichent *Template introuvable* jusqu'à ce
+que le template soit à nouveau choisi.
 
 ### Corbeille
 
-Le bloc **Corbeille**, en bas de *Gérer les templates*, garde les 20 derniers
-templates supprimés et versions remplacées (la version d'avant chaque session de
-modifications : plusieurs changements rapprochés ne gardent que la version
-d'avant). **Restaurer** remet un template ; si un template de ce nom existe, il
-est remplacé après confirmation et la version actuelle va dans la corbeille. La
-corbeille est stockée dans les données système de Home Assistant, commune à tous
-les administrateurs.
+Le bloc **Corbeille**, en bas de *Gérer les templates*, garde les templates
+supprimés et les versions remplacées des 20 dernières opérations. Un import qui
+remplace plusieurs templates compte pour une seule opération.
+
+- Plusieurs modifications rapprochées ne gardent que la version d'avant ; un
+  import ou une restauration garde toujours la version remplacée.
+- **Restaurer** remet un template dans sa bibliothèque d'origine. Si un template
+  de ce nom existe, il est remplacé après confirmation et la version actuelle va
+  dans la corbeille.
+- Si la corbeille ne peut pas être enregistrée (connexion coupée…), le template
+  n'est ni modifié ni supprimé, et un message l'indique.
+- Elle est stockée dans les données système de Home Assistant, commune à tous les
+  administrateurs. Au-delà d'environ 1 Mo, les versions les plus anciennes sont
+  retirées plus tôt.
 
 ### Export et import
 
@@ -162,6 +171,9 @@ changent.
   devient la valeur par défaut. ✕ retire une variable.
 - Chaque carte Declutter Plus règle ses propres valeurs dans *Cette carte*, dans
   le bloc *Variables (facultatif)*, replié par défaut.
+- Quand vous modifiez une carte du template, ses variables suivent leur réglage,
+  même si les lignes d'une liste changent de place. Si le réglage est supprimé, la
+  variable l'est aussi et un message donne son nom.
 
 ## Stockage des templates
 
@@ -222,7 +234,8 @@ variables:
 Aussi disponibles : `custom:declutter-plus-element` (picture-elements),
 `custom:declutter-plus-row` (lignes de carte entités) et
 `custom:declutter-plus-grid` (la grille de 12 colonnes des templates : liste
-`cards:`, largeur donnée par `grid_options.columns` de chaque carte).
+`cards:`, `title:` facultatif, largeur donnée par `grid_options.columns` de
+chaque carte).
 
 ## Format des templates
 
@@ -263,7 +276,9 @@ declutter_plus_templates:
   nombres, objets → YAML).
 - Les anciens templates multi-cartes stockés en `vertical-stack` s'affichent en
   grille dès qu'une carte a une largeur, et sont convertis quand une carte est
-  ajoutée, modifiée ou supprimée.
+  ajoutée, modifiée ou supprimée. Leur titre est conservé.
+- Un template peut contenir des cartes Declutter Plus qui utilisent d'autres
+  templates, mais pas lui-même : la carte affiche alors un message.
 - Un template avec sélecteur d'entité est suggéré dans le sélecteur de cartes de
   Home Assistant quand on choisit une entité compatible.
 
