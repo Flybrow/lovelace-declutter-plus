@@ -2,7 +2,8 @@
 // Home Assistant enregistre une carte dans le dashboard qu'il a en mémoire, et une nouvelle dans celui
 // de l'ouverture du sélecteur. Ce qui a changé depuis (template renommé, supprimé, déplacé) doit le
 // rester, et Annuler pendant l'attente ne doit rien casser.
-const { Server, client, User, run, verdict, DP, DP_TYPE, GRID, CARD1, md, tpl, view, lib, shows, until, wait } = require("../simulated");
+const { Server, client, User, run, verdict, DP, DP_TYPE, GRID, CARD1, md, tpl, view, lib, brief, shows, until, wait, mix, play, all } = require("../simulated");
+const { VERSIONS } = require("../simulated/saving");
 
 const OWN = "declutter_plus_templates";
 const T = () => ({ card: { type: GRID, cards: [md("un [[n]]"), md("deux")] }, default: [{ n: "1" }] });
@@ -28,10 +29,10 @@ run("Enregistrer après d'autres changements", [
     // « salon » devient « salon_ancien », puis « salon_v2 » devient « salon »
     for (const [where, extra] of [["systeme", {}], ["bibliotheque-1x", { library: "mon-dash" }]]) {
       for (const kind of ["existante", "nouvelle"]) for (const end of ["save", "cancel"]) {
-        const all = { salon: tpl("ANCIEN"), salon_v2: tpl("V2"), Z: tpl("z") };
+        const templates = { salon: tpl("ANCIEN"), salon_v2: tpl("V2"), Z: tpl("z") };
         const own = where !== "systeme";
-        const s = new Server({ system: own ? {} : lib(all) })
-          .addDashboard("mon-dash", Object.assign({ views: [view([DP("Z", extra), DP("salon", extra), DP("salon_v2", extra)])] }, own ? { [OWN]: all } : {}))
+        const s = new Server({ system: own ? {} : lib(templates) })
+          .addDashboard("mon-dash", Object.assign({ views: [view([DP("Z", extra), DP("salon", extra), DP("salon_v2", extra)])] }, own ? { [OWN]: templates } : {}))
           .addDashboard("autre", { views: [view([DP("salon", extra), DP("salon_v2", extra)])] });
         const u = await open(await client(s, { urlPath: "mon-dash" }), kind, DP("Z", extra));
         await u.manage();
@@ -195,6 +196,35 @@ run("Enregistrer après d'autres changements", [
     const back = await c.shown(DP_TYPE, 3000);
     verdict("retour-au-template", "Carte d'un template enregistrée, puis une autre carte ouverte aussitôt : elle reste affichée, et la carte Declutter Plus revient quand on la ferme",
       early && during === "autre carte" && !!back && s.templates().T.card.cards[1].content === "deux bis" && !c.toasts.length, { pendant: during, revenue: !!back, template: s.templates().T, messages: c.toasts });
+  }],
+  ["annonce", async () => {
+    // Annuler pendant l'enregistrement : la boîte se ferme, et « Enregistré » s'affichait avant la réponse du
+    // serveur, même s'il refusait ensuite
+    const seen = await play(mix(VERSIONS, ["dashboard", "template"], ["enregistrée", "refusée"]), async (profile, where, end) => {
+      const s = new Server({ system: lib({ T: T() }) }).addDashboard("lovelace", { views: [view([DP("T"), md("fin")])] });
+      const c = await client(s, { profile });
+      const u = await new User(c).open();
+      if (where === "template") {
+        const parent = u.dialog._params;
+        await u.menu(1, "ll-edit-card");
+        await u.other(parent);
+      }
+      await u.dialog.change(where === "template" ? md("deux bis") : DP("T", { variables: { n: "2" } }));
+      await u.idle();
+      s.latency = () => 60;
+      const error = { code: "unknown_error", message: "refus" };
+      if (end === "refusée") s.fail(where === "template" ? { type: "frontend/set_system_data", key: "declutter_plus", error } : { type: "lovelace/config/save", error });
+      const saving = u.dialog.save();
+      await wait(20);
+      u.dialog.cancel();
+      await saving;
+      const early = c.said.splice(0).join();
+      await s.idle(300);
+      const isSaved = where === "template" ? /bis/.test(brief(s.templates().T)) : !!s.cards("lovelace")[0].variables;
+      return [early, c.said.map((x) => (/refus/.test(x) ? "refus" : x)).join(), isSaved];
+    });
+    verdict("annonce", "Carte enregistrée, puis Annuler avant la réponse du serveur : « Enregistré » n'est annoncé qu'une fois la carte enregistrée, et un refus est dit",
+      all(seen, (id) => ["Enregistrement en cours…"].concat(/refusée/.test(id) ? ["refus", false] : ["Enregistré", true])), seen);
   }],
   ["templates-1x", async () => {
     // nouvelle carte : le dashboard de l'ouverture contient encore les templates 1.x d'avant

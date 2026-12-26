@@ -2,6 +2,59 @@
 
 🇬🇧 **[English version](CHANGELOG.md)**
 
+## 2.0.7 — 26 décembre 2026
+
+### Enregistrement
+
+- **Deux enregistrements au même moment** (deux onglets, deux administrateurs) : les
+  cartes, les templates et la corbeille gardent les deux modifications, même si la connexion
+  se coupe juste après (la dernière effaçait l'autre). Une question est posée si elles
+  touchent la même carte.
+- **Carte déplacée** dans une autre section ou une autre vue pendant qu'elle est ouverte
+  ou qu'elle s'enregistre : elle est enregistrée à sa nouvelle place (un message disait
+  qu'elle n'était plus là).
+- **Carte supprimée** ou **modifiée** ailleurs pendant qu'elle est ouverte : une question
+  propose de l'ajouter de nouveau, ou de réunir les deux changements, variable par variable
+  et, dans une pile, carte par carte (rien n'était enregistré).
+- **Section supprimée** ailleurs pendant qu'une de ses cartes est ouverte : la carte n'est plus
+  mise dans une autre section du même genre, où elle pouvait remplacer une carte identique ;
+  un message le dit.
+- **Carte de l'en-tête d'une vue** : une autre carte mise là entre-temps n'est plus
+  remplacée ; un message le dit.
+- **↶ de Home Assistant** retire la carte qui vient d'être enregistrée, et rien d'autre (il
+  fallait parfois plusieurs pressions, une carte refusée pouvait revenir, ou un changement
+  fait ailleurs être effacé). Après un renommage, les cartes affichent encore leur template
+  (*Template introuvable* s'affichait).
+- **Carte native** ajoutée ou modifiée juste après une carte Declutter Plus : ce qui a
+  changé ailleurs entre-temps est gardé (il était effacé, et la carte pouvait en remplacer
+  une autre).
+- **Annuler** pendant un enregistrement : *Enregistré* ne s'affiche qu'une fois la carte
+  enregistrée (il s'affichait aussitôt, même si le serveur refusait ensuite).
+- L'échec d'une modification demandée depuis une autre carte n'empêche plus d'enregistrer
+  celle qui est ouverte.
+
+### Templates
+
+- **Renommer** : la question nomme les dashboards en mode YAML, qui ne peuvent pas être mis
+  à jour, et les templates partagés qui en afficheront un autre du même nom.
+- **Template renommé ailleurs** (autre onglet, autre administrateur) : une carte ouverte le
+  suit et s'enregistre, vous pouvez continuer à le modifier, et un écran déjà ouvert
+  (tablette) affiche encore ses cartes, sans attendre *Actualiser* (*Template introuvable*
+  s'affichait, et rien n'était enregistré). Les pages restées ouvertes depuis une version
+  d'avant doivent d'abord être rechargées.
+- **Restaurer** un template supprimé depuis la carte ouverte : elle le retrouve, avec ses
+  valeurs (il fallait le choisir de nouveau).
+- **Créer un template** pendant une coupure de connexion, puis recommencer : il n'est créé
+  qu'une fois, même s'il a été modifié ailleurs entre-temps (une erreur disait que son nom
+  était pris, ou il était créé deux fois).
+- Une variable citée seulement par la valeur qu'une carte donne à une autre garde sa valeur
+  par défaut, et reste réglée quand vous changez de template (la carte affichait
+  `[[variable]]`).
+- La **hauteur** réglée dans un template est respectée quand il est placé parmi les cartes
+  d'un autre template.
+- Pop-up **Bubble Card** : ses cartes suivent un template renommé depuis l'une d'elles, même
+  si l'ancien nom sert ensuite à un autre template (elles affichaient celui-ci).
+
 ## 2.0.6 — 26 décembre 2026
 
 ### Enregistrement

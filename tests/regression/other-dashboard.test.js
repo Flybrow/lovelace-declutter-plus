@@ -2,7 +2,7 @@
 // Une écriture se termine alors que la page affiche déjà un autre dashboard (serveur lent, connexion
 // coupée un moment) : elle reste dans celui où la boîte d'édition a été ouverte. Ou une carte est ajoutée à
 // un dashboard que la page n'affiche pas.
-const { Server, client, User, run, verdict, DP, md, tpl, grid, view, lib, shows, until, wait, mix, play, all } = require("../simulated");
+const { Server, client, User, run, verdict, DP, clone, md, tpl, grid, view, lib, shows, until, wait, mix, play, all } = require("../simulated");
 
 // deux dashboards, chacun avec son propre T (1.x) ; « tiers » affiche celui de « ici »
 const make = (options) => new Server(Object.assign({ system: lib({ Z: tpl("z") }) }, options))
@@ -140,6 +140,29 @@ run("Autre dashboard ouvert avant la fin", [
     });
     verdict("ajouter-depuis-ailleurs", "Carte ajoutée à un dashboard depuis la page d'un appareil : elle y est une fois, avec ce qui y a changé entre-temps ; après un refus, la boîte reste ouverte et un nouvel essai l'ajoute",
       all(seen, (id) => [changes[id.split(", ")[2]][1], "x", true, 0, true]), seen);
+  }],
+  ["ajout-refuse", async () => {
+    // même chose vers le dashboard de la page, qui montre aussitôt la carte ; le serveur ne le laisse pas lire, une
+    // ou deux fois. HA, qui enregistre alors sans sa page, n'en retire pas la carte
+    const name = (x) => (x.content || x.template) + (x.grid_options ? x.grid_options.columns : "");
+    const seen = await play(mix(["2026.6", "2026.10", "2026.12"], [1, 2]), async (profile, times) => {
+      const s = new Server({ system: lib({ T: tpl("t") }) }).addDashboard("lovelace", { views: [{ title: "Salon", cards: [DP("T"), md("m")] }] });
+      const c = await client(s, { profile });
+      const u = new User(c);
+      (await c.addTo("lovelace")).pick(DP("T"));
+      await u.other(null);
+      await u.change({ grid_options: { columns: 4 } });
+      s.fail({ type: "lovelace/config", times, error: { code: "error", message: "refus" } });
+      await u.save();
+      const told = c.alerts.length;
+      await u.cancel();
+      const next = clone(c.root.lovelace.config);
+      next.views[0].cards.push(md("n"));
+      await c.root.lovelace.saveConfig(next);
+      await s.idle();
+      return [told, s.dash.get("lovelace").config.views[0].cards.map(name).join()];
+    });
+    verdict("ajout-refuse", "Carte ajoutée depuis la page d'un appareil et refusée : le geste suivant ne l'ajoute pas", all(seen, () => [1, "T,m,n"]), seen);
   }],
   ["retour", async () => {
     // retour sur le premier dashboard : ses templates sont bien ceux qui viennent d'être écrits

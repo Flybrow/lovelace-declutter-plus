@@ -7,7 +7,9 @@ const TRASH_KEY = "declutter_plus_trash";
 const storageKey = (library) => "declutter_plus" + (library ? "_" + library : "");
 
 class Server {
-  // opts : { system : données système de départ, latency : (message) => ms }
+  // opts : { system : données système de départ, latency : (message, utilisateur) => ms, le temps d'arriver au
+  // serveur (ou une promesse, attendue) ; back : (utilisateur) => ms, celui du retour, pour les réponses et les
+  // annonces }
   constructor(opts) {
     const o = opts || {};
     this.system = clone(o.system || {});
@@ -22,6 +24,7 @@ class Server {
     this.pages = new Map(); // pages ouvertes : ce que Home Assistant relit à la reconnexion
     this.watchers = new Set(); // pages prévenues de chaque enregistrement de leur dashboard : { path, ou all : de tous, updated }
     this.latency = o.latency || (() => 1);
+    this.back = o.back || (() => 0);
     this.pending = 0;
     this.last = Date.now();
   }
@@ -77,6 +80,22 @@ class Server {
     this.hooks.push(Object.assign({ times: 1, act }, rule));
   }
 
+  // Prévient une page à chaque enregistrement d'un dashboard (événement lovelace_updated) : fn(url_path), avant
+  // la réponse à celui qui l'a fait. Rend l'arrêt de l'abonnement.
+  onUpdated(user, fn) {
+    const watcher = {
+      all: true,
+      updated: (urlPath) => {
+        const tell = () => { if (!this.offline.has(user.id)) fn(urlPath || null); };
+        const ms = this.back(user);
+        if (ms) setTimeout(tell, ms);
+        else tell();
+      }
+    };
+    this.watchers.add(watcher);
+    return () => this.watchers.delete(watcher);
+  }
+
   // Dashboard enregistré, par une page ou par un autre onglet (lovelace_updated)
   write(urlPath, config) {
     const d = this.resolve(urlPath);
@@ -109,11 +128,14 @@ class Server {
     this.pending++;
     this.last = Date.now();
     try {
-      const result = await this._handle(msg, user);
+      const answer = await this._handle(msg, user).then((result) => ({ result }), (error) => ({ error }));
+      // après les événements déjà envoyés à cette page : Home Assistant n'a qu'une file par connexion
+      await wait(this.back(user));
+      if (answer.error) throw answer.error;
       const rule = this._use(this.lost, msg);
       if (rule && rule.cut) this.offline.add(user.id);
       if (rule) throw lost;
-      return result;
+      return answer.result;
     } finally {
       this.pending--;
       this.last = Date.now();
@@ -122,7 +144,8 @@ class Server {
 
   async _handle(msg, user) {
     this.calls.push(msg);
-    await wait(this.latency(msg));
+    const late = this.latency(msg, user);
+    await (typeof late === "number" ? wait(late) : late);
     const hook = this._use(this.hooks, msg);
     if (hook) hook.act();
     const failure = this._failure(msg);

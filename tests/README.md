@@ -9,10 +9,10 @@ Une seule fois, avec Node 22 ou plus récent : `npm ci` dans ce dossier. Ensuite
 
 | Commande | Ce qu'elle vérifie | Durée |
 | --- | --- | --- |
-| `npm test` | Tous les bugs déjà corrigés, et des milliers de gestes tirés au hasard | 4 min |
+| `npm test` | Tous les bugs déjà corrigés, et des milliers de gestes tirés au hasard | 6 min |
 | `npm run compare` | Tout ce qui se comporte autrement que dans la dernière version publiée | 2 min |
 | `npm run lint` | Les erreurs de code visibles sans l'exécuter | 10 s |
-| `npm run check` | Les trois à la suite | 6 min |
+| `npm run check` | Les trois à la suite | 8 min |
 | `npm run interfaces` | Les vraies interfaces de Home Assistant 2026.6, 2026.10, 2026.12 et 2027.1, dans un navigateur sans fenêtre | 10 min |
 
 **Avant de publier : `npm run check` puis `npm run interfaces`, sans aucun échec.**
@@ -52,7 +52,8 @@ groupe change, il est de nouveau signalé. Toutes les approbations expirent à l
   templates (système, 1.x, decluttering-card, bibliothèques), templates du même nom sur plusieurs
   dashboards (`namesakes.js`), plusieurs gestes dans la même boîte de dialogue (`sessions.js`), ou
   sans attendre la fin du précédent (`hurry.js`), cartes enregistrées pendant que leur dashboard
-  change (`places.js`), deux onglets à la fois, affichage.
+  change (`places.js`), même carte changée par deux personnes (`merge.js`), deux onglets à la fois,
+  affichage.
 - `compare/` : mêmes gestes joués avec deux versions.
 - `browser/` : vraies interfaces ; un fichier par scénario dans `scenarios/`. Leur serveur est le même
   faux Home Assistant, avec les mêmes données.

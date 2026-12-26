@@ -107,11 +107,18 @@ is still being saved.
 If a template changes in another tab, or by another administrator, while you are
 editing it, both changes are combined. When that is not possible (same card, same
 variables, deleted template), a question is asked before saving, and the replaced
-version goes to the trash.
+version goes to the trash. If the template is renamed there, the open card takes the new
+name.
 
-The card is saved in its place in the current version of the dashboard, even if it was
-changed elsewhere in the meantime. If it was deleted, moved or replaced there, a message
-says so and nothing is saved.
+The card is saved in its place in the current version of the dashboard, even if the
+dashboard was changed elsewhere or the card moved there in the meantime. If it was deleted or
+changed there, a question offers to add it again or to combine both changes; if both changed
+the same setting, yours is kept.
+
+Home Assistant replaces the whole dashboard, or all the templates: when two people save at
+the same moment, the last one erases the other. The editor therefore checks for a few seconds
+that your change is still there, and makes it again if not; keep the page open during that
+time.
 
 If the connection drops while saving, the editor waits for it to come back, checks
 whether the change was made, and makes it if not. After 15 seconds, a message tells
@@ -130,9 +137,10 @@ updated to the new name on every dashboard (and inside other templates, includin
 those of other libraries).
 decluttering-card cards and `decluttering_templates` are never changed, nor are the
 cards of a dashboard that has its own template with that name (see
-[Upgrading from 1.x](#upgrading-from-1x)). A dashboard in YAML mode, or one that
-cannot be read at that moment, cannot be updated: a message names it, and its cards
-show *Template not found* until the template is chosen again.
+[Upgrading from 1.x](#upgrading-from-1x)). A dashboard in YAML mode (the question names it),
+or one that cannot be read at that moment (a message says so afterwards), cannot be updated:
+once the page is reloaded, its cards show *Template not found* until the template is chosen
+again.
 
 ### Trash
 
@@ -258,8 +266,9 @@ height from each card's `grid_options`).
 ## Template format
 
 Templates live in the system data key `declutter_plus` (`{ version: 1,
-templates: { name: template }, writes: […] }`, where `writes` numbers the last
-writes); templates of earlier versions stored in a dashboard live under
+templates: { name: template }, writes: […], renames: […] }`, where `writes` numbers
+the last writes and `renames` lists the renames they made, for the other open
+pages); templates of earlier versions stored in a dashboard live under
 `declutter_plus_templates` in its configuration. Each template has the format below
 (the same in exports); the editor writes it for you:
 

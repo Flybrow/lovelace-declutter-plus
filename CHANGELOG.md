@@ -2,6 +2,53 @@
 
 🇫🇷 **[Version française](CHANGELOG.fr.md)**
 
+## 2.0.7 — 26 December 2026
+
+### Saving
+
+- **Two saves at the same moment** (two tabs, two administrators): cards, templates and
+  the trash keep both changes, even if the connection drops right after (the last one erased
+  the other). A question is asked if they affect the same card.
+- **Card moved** to another section or view while it is open or being saved: it is saved in
+  its new place (a message said it was no longer there).
+- **Card deleted** or **changed** elsewhere while it is open: a question offers to add it
+  again, or to combine both changes, variable by variable and, in a stack, card by card
+  (nothing was saved).
+- **Section deleted** elsewhere while one of its cards is open: the card is no longer put in
+  another section of the same kind, where it could replace an identical card; a message says
+  so.
+- **Card in the header of a view**: another card placed there in the meantime is no longer
+  replaced; a message says so.
+- **Home Assistant's ↶** removes the card that was just saved, and nothing else (it
+  sometimes took several presses, a refused card could come back, or a change made elsewhere
+  be erased). After a rename, cards still show their template (*Template not found* was
+  shown).
+- **Native card** added or edited right after a Declutter Plus card: what changed elsewhere
+  in the meantime is kept (it was erased, and the card could replace another one).
+- **Cancel** while saving: *Saved* is only shown once the card is saved (it was shown right
+  away, even if the server then refused).
+- A failed change requested from another card no longer prevents saving the one that is open.
+
+### Templates
+
+- **Rename**: the question names the dashboards in YAML mode, which cannot be updated, and
+  the shared templates that will show another one with the same name.
+- **Template renamed elsewhere** (another tab, another administrator): an open card follows
+  it and can be saved, you can go on editing it, and a screen that is already open (tablet)
+  still shows its cards, without waiting for *Refresh* (*Template not found* was shown, and
+  nothing was saved). Pages left open since an earlier version must be reloaded first.
+- **Restore** a template deleted from the open card: the card finds it again, with its
+  values (it had to be chosen again).
+- **Create a template** while the connection is lost, then try again: it is only created
+  once, even if it was changed elsewhere in the meantime (an error said its name was taken,
+  or it was created twice).
+- A variable cited only by the value a card gives to another one keeps its default value,
+  and stays set when you change template (the card showed `[[variable]]`).
+- The **height** set in a template is applied when it is placed among the cards of another
+  template.
+- **Bubble Card** pop-up: its cards follow a template renamed from one of them, even if
+  another template then takes the old name (they showed that one).
+
 ## 2.0.6 — 26 December 2026
 
 ### Saving

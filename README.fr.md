@@ -121,11 +121,18 @@ encore en cours d'enregistrement.
 Si un template change dans un autre onglet, ou par un autre administrateur, pendant
 que vous le modifiez, les deux modifications sont réunies. Quand c'est impossible
 (même carte, mêmes variables, template supprimé), une question est posée avant
-d'enregistrer, et la version remplacée va dans la corbeille.
+d'enregistrer, et la version remplacée va dans la corbeille. Si le template y est renommé,
+la carte ouverte prend le nouveau nom.
 
-La carte est enregistrée à sa place dans la version actuelle du dashboard, même s'il a été
-modifié ailleurs entre-temps. Si elle y a été supprimée, déplacée ou remplacée, un message
-le dit et rien n'est enregistré.
+La carte est enregistrée à sa place dans la version actuelle du dashboard, même si celui-ci
+a été modifié ailleurs ou si elle y a été déplacée entre-temps. Si elle y a été supprimée ou
+modifiée, une question propose de l'ajouter de nouveau ou de réunir les deux changements ;
+si le même réglage a changé des deux côtés, le vôtre est gardé.
+
+Home Assistant remplace le dashboard, ou les templates, en entier : quand deux personnes
+enregistrent au même moment, la dernière efface l'autre. L'éditeur vérifie donc pendant
+quelques secondes que votre modification est toujours là, et la refait sinon ; gardez la page
+ouverte pendant ce temps.
 
 Si la connexion se coupe pendant un enregistrement, l'éditeur attend son retour,
 vérifie si la modification a été faite, et la fait sinon. Au-delà de 15 secondes, un
@@ -144,10 +151,10 @@ l'utilisent passent au nouveau nom sur tous les dashboards (et dans les autres
 templates, y compris ceux des autres bibliothèques). Les cartes decluttering-card et
 les `decluttering_templates` ne sont jamais modifiés, ni les cartes d'un dashboard qui
 a son propre template de ce nom (voir
-[Mise à jour depuis la 1.x](#mise-à-jour-depuis-la-1x)). Un dashboard en mode YAML, ou
-illisible à ce moment-là, ne peut pas être mis à jour : un message donne son nom, et
-ses cartes affichent *Template introuvable* jusqu'à ce que le template soit à nouveau
-choisi.
+[Mise à jour depuis la 1.x](#mise-à-jour-depuis-la-1x)). Un dashboard en mode YAML (la
+question donne son nom), ou illisible à ce moment-là (un message le dit ensuite), ne peut pas
+être mis à jour : une fois la page rechargée, ses cartes affichent *Template introuvable*
+jusqu'à ce que le template soit à nouveau choisi.
 
 ### Corbeille
 
@@ -279,10 +286,12 @@ chaque carte).
 ## Format des templates
 
 Les templates sont dans la clé `declutter_plus` des données système
-(`{ version: 1, templates: { nom: template }, writes: […] }`, où `writes` numérote
-les dernières écritures) ; ceux des versions précédentes stockés dans un dashboard
-sont sous `declutter_plus_templates` dans sa configuration. Chaque template a le
-format ci-dessous (le même dans les exports) ; l'éditeur l'écrit pour vous :
+(`{ version: 1, templates: { nom: template }, writes: […], renames: […] }`, où
+`writes` numérote les dernières écritures et `renames` note les renommages qu'elles
+ont faits, pour les autres pages ouvertes) ; ceux des versions précédentes stockés
+dans un dashboard sont sous `declutter_plus_templates` dans sa configuration. Chaque
+template a le format ci-dessous (le même dans les exports) ; l'éditeur l'écrit pour
+vous :
 
 ```yaml
 declutter_plus_templates:

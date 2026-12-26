@@ -292,6 +292,35 @@ run("Deux onglets, reponses perdues", [
     const saved = s.dash.get("lovelace").config.views[0].sections[0].cards[0];
     verdict("reponse-perdue-nom", "Creation par nom pendant une coupure longue, puis nouvel essai : template cree et carte enregistree", failed(message).length === 1 && Object.keys(s.templates()).join() === "menu" && saved.template === "menu", { premier_message: message, templates: Object.keys(s.templates()), carte: saved });
   }],
+  ["reponse-perdue-creation-ailleurs", async () => {
+    // template créé avant la coupure, puis changé par un autre administrateur avant le nouvel essai
+    const seen = {};
+    for (const how of ["première carte ajoutée", "nom saisi", "Enregistrer comme template"]) {
+      const s = make({}, [how === "Enregistrer comme template" ? DP("", { paste: md("un") }) : DP("")]);
+      const u = await new User(await client(s)).open();
+      const change = () => {
+        const [name] = Object.keys(s.templates());
+        other(s, (t) => { t[name].card = grid("ailleurs").card; }, { silent: true });
+        s.online();
+        return u.idle();
+      };
+      if (how !== "Enregistrer comme template") await u.create(how === "nom saisi" ? "menu" : "autre");
+      s.lose(Object.assign({ cut: true }, SAVE));
+      if (how === "première carte ajoutée") await u.add(md("un"), async () => { await u.save(); await change(); });
+      else {
+        const act = how === "nom saisi" ? () => u.save() : async () => { (await until(() => u.preview.querySelector(".dp-add"), 3000)).click(); await u.idle(); };
+        await act();
+        await change();
+        if (how === "nom saisi" || u.config.paste) await act();
+      }
+      if (u.dialog._params) await u.save();
+      await idle();
+      const [card] = s.cards("lovelace");
+      seen[how] = [Object.entries(s.templates()).map(([name, raw]) => name + "=" + texts(raw)).join(), card.template in s.templates(), u.c.confirms.length, !!u.dialog._params];
+    }
+    verdict("reponse-perdue-creation-ailleurs", "Template créé pendant une coupure longue, changé ailleurs, puis nouvel essai : un seul template, sans erreur ni question",
+      Object.values(seen).every(([list, isLinked, asked, isOpen]) => /^\w+=ailleurs$/.test(list) && isLinked && !asked && !isOpen), seen);
+  }],
   ["reponse-perdue-renommage", async () => {
     const s = make({ T: grid("un"), A: { card: DP("T") } });
     const c = await client(s);

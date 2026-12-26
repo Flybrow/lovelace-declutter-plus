@@ -120,6 +120,23 @@ run("Renommage et comptage", [
     await manage(ed, "T");
     await rename(ed, "T2");
     verdict("dashboard-yaml", "Dashboard YAML : l'echec est signale (temoin)", /1 dashboard\(s\) n'ont pas pu/.test(ed._message.text) && ed._message.type === "err", ed._message.text);
+    // annoncé avant, dans la question ; le mode du dashboard par défaut n'est donné que par hass
+    const seen = {};
+    for (const path of ["yaml-dash", null, "autre"]) {
+      const isYaml = path !== "autre";
+      const s2 = new Server({ system: { declutter_plus: { version: 1, templates: { T: tpl("x") } } } })
+        .addDashboard("mon-dash", { views: [view([DP("T")])] }).addDashboard(path, { views: [view([DP("T")])] }, { mode: isYaml ? "yaml" : "storage" });
+      const c2 = await client(s2, { urlPath: "mon-dash" });
+      if (path === null) c2.hass.panels = { lovelace: { config: { mode: "yaml" } } };
+      const ed2 = await c2.editor({ template: "T" });
+      await manage(ed2, "T");
+      c2.answers.push(false);
+      await rename(ed2, "T2");
+      const [, names] = /en mode YAML et ne peuvent pas être mis à jour : (.*?)\. Leurs/.exec(c2.confirms[0]) || [];
+      seen[path] = [names || null, Object.keys(s2.templates()).join()];
+    }
+    verdict("dashboard-yaml-annonce", "... et annoncé avant de renommer : rien ne change si l'utilisateur renonce",
+      JSON.stringify(seen) === JSON.stringify({ "yaml-dash": ["yaml-dash", "T"], null: ["Aperçu", "T"], autre: [null, "T"] }), seen);
   }],
   ["nom-reserve", async () => {
     const s = new Server({ system: { declutter_plus: { version: 1, templates: { constructor: tpl("x"), T: tpl("y") } } } })

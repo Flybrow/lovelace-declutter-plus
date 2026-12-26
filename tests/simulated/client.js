@@ -20,6 +20,9 @@ const DEFAULTS = {
   plugin: null // autre version du plugin (chemin du fichier)
 };
 
+const SAVED = "Enregistré"; // ui.common.successfully_saved
+const FINE = [SAVED, "Enregistrement en cours…"];
+
 function createPage(o) {
   const virtualConsole = new VirtualConsole();
   const dom = new JSDOM("<!DOCTYPE html><html><body></body></html>", {
@@ -27,9 +30,13 @@ function createPage(o) {
   });
   const w = dom.window;
   // logs : messages de la console ; errors : exceptions non rattrapées ; confirms : questions
-  // posées ; answers : réponses à donner (oui par défaut) ; toasts : messages de Home Assistant ;
-  // alerts : ceux qu'il faut fermer
-  const c = { dom, w, doc: w.document, logs: [], errors: [], confirms: [], answers: [], toasts: [], alerts: [], opened: [] };
+  // posées ; answers : réponses à donner (oui par défaut) ; said : messages affichés par Home Assistant ;
+  // toasts : les mêmes, sans ceux qui disent que tout va bien ; alerts : ceux qu'il faut fermer
+  const c = { dom, w, doc: w.document, logs: [], errors: [], confirms: [], answers: [], said: [], toasts: [], alerts: [], opened: [] };
+  c.say = (message) => {
+    c.said.push(message);
+    if (!FINE.includes(message)) c.toasts.push(message);
+  };
   ["warn", "error"].forEach((kind) => virtualConsole.on(kind, (...args) => c.logs.push([kind, args.map((x) => (x && x.message) || String(x)).join(" ")])));
   virtualConsole.on("jsdomError", (e) => {
     c.logs.push(["jsdomError", e.message]);
@@ -87,32 +94,62 @@ function normalize(config, modern) {
   return Object.assign({}, config, { views: full(config.views).map(view) });
 }
 
+// undo-redo-controller.ts : étapes de ↶ et de ↷, chacune { location (vue), config }. now : étape actuelle ;
+// apply(étape) la rend à la page
+function undoRedo(now, apply) {
+  return {
+    _undoStack: [],
+    _redoStack: [],
+    _stackLimit: 75,
+    commit(step) {
+      if (this._undoStack.length >= this._stackLimit) this._undoStack.shift();
+      this._undoStack.push(Object.assign({}, step));
+      this._redoStack = [];
+    },
+    async undo() {
+      if (!this._undoStack.length) return;
+      this._redoStack.push(now());
+      await apply(this._undoStack.pop());
+    },
+    async redo() {
+      if (!this._redoStack.length) return;
+      this._undoStack.push(now());
+      await apply(this._redoStack.pop());
+    }
+  };
+}
+
 // ha-panel-lovelace.ts, un par dashboard : config gelée, enregistrement affiché avant la réponse du
 // serveur, et retiré si elle est mauvaise ; relue quand la connexion revient. Rien n'est affiché
 // (show) avant de la connaître ; leave : l'utilisateur va ailleurs. Le dashboard par défaut est gardé
 // (partial-panel-resolver.ts) et revient tel quel, sauf s'il a changé entre-temps ; les autres sont
 // relus. Un changement fait ailleurs n'est que signalé en mode édition (c.external). Le panneau (state)
 // change aussitôt, mais hui-root puis hui-view ne le reçoivent qu'à leur prochain rendu, comme avec Lit ;
-// hui-root garde alors la version d'avant pour ↶ (c.undo).
+// hui-root garde alors la version d'avant pour ↶ (c.undo, c.redo).
 function lovelacePanel(c, server, urlPath, modern) {
   const element = c.doc.createElement("ha-panel-lovelace");
   const root = c.doc.createElement("hui-root");
   const view = c.doc.createElement("hui-view");
   const kept = urlPath === "lovelace";
-  const steps = [];
   let left = false;
   let outdated = false;
   let state = null;
   let rendering = false;
-  let undoing = false;
   element.shadowRoot.appendChild(root);
   root.shadowRoot.appendChild(view);
-  const undo = async () => {
-    undoing = true;
-    await root.lovelace.saveConfig(steps.pop());
-  };
+  // étape rendue par ↶ ou ↷ ; Home Assistant n'affiche qu'un message si le serveur la refuse
+  root._configChangedByUndo = false;
+  root._undoRedoController = undoRedo(() => ({ location: "0", config: root.lovelace.rawConfig }), async (step) => {
+    root._configChangedByUndo = true;
+    try {
+      await root.lovelace.saveConfig(step.config);
+    } catch (e) {
+      root._configChangedByUndo = false;
+      c.say("undo_redo_failed: " + e.message);
+    }
+  });
   const attach = () => {
-    Object.assign(c, { root, view, undo });
+    Object.assign(c, { root, view, undo: () => root._undoRedoController.undo(), redo: () => root._undoRedoController.redo() });
     c.ha.shadowRoot.appendChild(element);
   };
   const saveConfig = async (given) => {
@@ -133,8 +170,8 @@ function lovelacePanel(c, server, urlPath, modern) {
     rendering = false;
     const before = root.lovelace;
     root.lovelace = state;
-    if (state.rawConfig !== before.rawConfig && !undoing) steps.push(before.rawConfig);
-    undoing = false;
+    if (state.rawConfig !== before.rawConfig && !root._configChangedByUndo) root._undoRedoController.commit({ location: "0", config: before.rawConfig });
+    else root._configChangedByUndo = false;
     await null;
     view.lovelace = root.lovelace;
   };
@@ -189,7 +226,7 @@ async function client(server, options) {
   if (o.real) Object.assign(c, await realConnection(server, user));
   else c.conn = directConnection(server, user);
   const makeHass = () => ({
-    user, locale: { language: o.lang }, language: o.lang, localize: () => "", connection: c.conn, states: Object.assign({}, c.states),
+    user, locale: { language: o.lang }, language: o.lang, localize: (key) => (key === "ui.common.successfully_saved" ? SAVED : ""), connection: c.conn, states: Object.assign({}, c.states),
     callWS: (msg) => c.conn.sendMessagePromise(msg)
   });
   c.states = {};
@@ -205,7 +242,7 @@ async function client(server, options) {
   c.ha = doc.createElement("home-assistant");
   doc.body.appendChild(c.ha);
   manageDialogs(page);
-  c.ha.addEventListener("hass-notification", (ev) => c.toasts.push(ev.detail.message));
+  c.ha.addEventListener("hass-notification", (ev) => c.say(ev.detail.message));
   const stored = server.resolve(o.urlPath);
   const panels = {};
   const panelOf = (urlPath) => {

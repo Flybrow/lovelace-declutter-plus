@@ -55,6 +55,23 @@ run("Tailles et conditions", [
     }
     verdict("place-transmise", "Template d'une carte géographique : elle sait si elle est dans une section, en pleine page ou ailleurs", Object.keys(given).every((x) => given[x] === x), given);
   }],
+  ["hauteur-du-template", async () => {
+    // hauteur réglée dans un template : la même dans une section et parmi les cartes d'un autre template
+    const sized = (size, card, rest) => Object.assign({ grid_options: size, card: card || tile("a") }, rest);
+    const T = {
+      haute: sized({ columns: 6, rows: 3 }), dedans: { card: tile("a", null, { grid_options: { rows: 4 } }) }, niveau: { card: DP("haute") },
+      variable: sized({ rows: "[[h]]" }, null, { default: { h: 2 } }), large: sized({ columns: 4 }),
+      libre: sized({ rows: "auto" }, tile("a", null, { grid_options: { rows: 4 } })),
+      T: grid(DP("haute"), DP("dedans"), DP("niveau"), DP("variable", { variables: { h: 5 } }), DP("haute", { grid_options: { rows: 2 } }),
+        DP("haute", { grid_options: { rows: "auto" } }), DP("large"), DP("libre"))
+    };
+    const s = new Server({ system: lib(T) }).addDashboard("lovelace", { views: [view([])] });
+    const c = await client(s);
+    const card = await c.place(DP("T"));
+    const rows = every(card).filter((x) => x.classList.contains("dp-cell")).map((x) => (x.classList.contains("dp-fit") ? Number(x.style.getPropertyValue("--dp-rows")) : 0));
+    verdict("hauteur-du-template", "Hauteur réglée dans un template placé parmi les cartes d'un autre : respectée, sauf autre choix sur sa carte",
+      rows.join() === "3,4,3,5,2,0,0,0", rows);
+  }],
   ["retirer-une-carte", async () => {
     // deux cartes, une est retirée : ce qui était variable ou réglé sur l'ensemble doit rester
     const title = await open(Object.assign(grid(tile("a"), tile("b")), { default: { titre: "" } }));

@@ -17,7 +17,7 @@ const INTERNALS = [
   "normalizeTemplate", "renderTemplate", "resolveVariables", "substitute", "asGrid",
   // brouillon
   "draftFromTemplate", "draftFromCard", "draftToRaw", "draftCards", "replaceDraftCard", "removeDraftCard", "insertDraftCard",
-  "duplicateDraftCard", "moveDraftCard", "updateVarValues", "cardToEdit", "changeDraft", "rebaseDraft", "locateCard",
+  "duplicateDraftCard", "moveDraftCard", "updateVarValues", "cardToEdit", "changeDraft", "rebaseDraft", "locateCard", "withChanges",
   // boîtes de dialogue et cartes
   "STRINGS", "previewBus", "openNativeCardDialog", "copyToHaClipboard", "findLovelace", "liveCards", "loadHelpers"
 ];

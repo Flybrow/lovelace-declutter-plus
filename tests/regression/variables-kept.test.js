@@ -1,6 +1,6 @@
 "use strict";
 // Soupçons nés de la relecture : à vérifier avant de corriger
-const { idle, until, Server, client, clone, wait, verdict, run, tpl, view, DP, lib } = require("../simulated");
+const { idle, until, Server, User, client, clone, wait, verdict, run, md, tpl, view, DP, lib, shows, mix, play, all, wrong } = require("../simulated");
 run("Soupcons", [
   ["defaut-perdu", async () => {
     const c = await client(new Server({ system: lib({}) }).addDashboard("lovelace", { views: [view([])] }));
@@ -68,6 +68,29 @@ run("Soupcons", [
     const names = ed._variableSchema(c.dp.normalizeTemplate(s.templates().T)).map((x) => x.name);
     ed._select("T");
     verdict("variable-grid-options", "Variable utilisee seulement dans la taille du template : reglable sur la carte, et gardee si on rechoisit le template", names.includes("largeur") && ed._config.variables && ed._config.variables.largeur === 6, { proposees: names, apres_choix: ed._config.variables || null });
+  }],
+  ["citee-par-une-carte", async () => {
+    // la valeur que donne une carte cite une variable dont le template ne se sert plus
+    const T = { default: { titre: "x", temp: "20" }, card: { type: "custom:declutter-plus-grid", cards: [md("[[titre]]"), Object.assign(md("Il fait"), { title: "[[temp]]" })] } };
+    const acts = { "carte retirée": (u) => u.remove(1), "réglage effacé": (u) => u.edit(1, () => md("Il fait beau")) };
+    const titles = { "la carte ouverte": ["Salon [[temp]]", "x"], "une autre carte": ["x", "Salon [[temp]]"], "aucune": ["x", "x"] };
+    const seen = await play(mix(Object.keys(acts), Object.keys(titles)), async (act, who) => {
+      const s = new Server({ system: lib({ T }) }).addDashboard("lovelace", { views: [view(titles[who].map((titre) => DP("T", { variables: { titre } })))] });
+      const u = await new User(await client(s)).open();
+      await acts[act](u);
+      await wait(1300); // message donné un peu après celui de Home Assistant
+      return [(await shows(s, "lovelace")).join().includes("Salon 20"), "temp" in s.templates().T.default, [...u.c.confirms, ...u.notices].some((x) => /etirée\(s\).*temp/.test(x))];
+    });
+    const want = (id) => (/aucune/.test(id) ? [false, false, true] : [true, true, false]);
+    verdict("citee-par-une-carte", "Variable dont le template ne se sert plus, mais que cite encore la valeur d'une carte : elle garde son défaut, et rien n'annonce son retrait", all(seen, want), wrong(seen, want));
+  }],
+  ["citee-puis-autre-template", async () => {
+    const T = { default: { titre: "x" }, card: md("[[titre]]") };
+    const s = new Server({ system: lib({ T, V: clone(T) }) }).addDashboard("lovelace", { views: [view([DP("T", { variables: { titre: "Salon [[temp]]", temp: "25", vieille: "1" } })])] });
+    const u = await new User(await client(s)).open();
+    u.editor._select("V");
+    await u.save();
+    verdict("citee-puis-autre-template", "Carte dont une valeur en cite une autre, puis « Changer de template » : elle affiche toujours cette valeur", (await shows(s, "lovelace")).join() === "Salon 25" && !("vieille" in s.cards("lovelace")[0].variables), s.cards("lovelace"));
   }],
   ["valeur-propre", async () => {
     const T = { default: { e: "light.a" }, card: { type: "tile", entity: "[[e]]" } };

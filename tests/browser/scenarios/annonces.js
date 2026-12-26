@@ -44,11 +44,13 @@ module.exports = {
       await change(1, "deux");
       await elsewhere((cards) => cards.splice(1, 1));
       const second = await told();
+      p.answer = () => false;
       await x.save();
       await x.wait(800);
+      p.answer = () => true;
       const refused = { messages: await x.toasts(), etat: await x.state(), cartes: words(HERE) };
       await x.close();
-      check("carte-supprimee", "Carte ouverte ici, supprimée ailleurs : refusée avec un message, rien n'est écrit", /n'est plus dans le dashboard/.test(refused.messages.join()) && refused.etat.ouverte && refused.cartes === "un,ailleurs", refused);
+      check("carte-supprimee", "Carte ouverte ici, supprimée ailleurs : une question, et si on refuse, rien n'est écrit", p.dialogs.filter((d) => /n'est plus dans le dashboard/.test(d)).length === 1 && refused.etat.ouverte && refused.cartes === "un,ailleurs", refused);
       await elsewhere((cards) => { cards[1].content = "encore"; });
       check("change-ailleurs", "Chaque changement fait ailleurs est annoncé, même après ce refus", [first, second, await told()].join() === "1,2,3", [first, second, await told()]);
     });

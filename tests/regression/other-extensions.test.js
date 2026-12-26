@@ -2,7 +2,7 @@
 // Extensions qui se servent aussi de la boîte d'édition de Home Assistant, avec leur propre façon
 // d'enregistrer : Bubble Card y ouvre les cartes d'une pop-up en gardant cette pop-up en mémoire, card-mod
 // cache sa clé à l'éditeur d'une carte (voir simulated/extensions.js).
-const { Server, client, User, run, verdict, DP, CARD0, clone, md, grid, view, brief, lib, shows, look, wait, mix, play, all, popup, openInPopup, migratePopup, installCardMod } = require("../simulated");
+const { Server, client, User, run, verdict, DP, CARD0, clone, md, grid, view, brief, lib, shows, look, wait, mix, play, all, wrong, popup, openInPopup, migratePopup, installCardMod } = require("../simulated");
 
 const VERSIONS = ["2026.10", "2026.12"];
 const ENDS = ["enregistrée", "annulée"];
@@ -123,6 +123,54 @@ run("Bubble Card", [
     });
     verdict("popup-renommer", "Template renommé depuis une carte d'une pop-up, puis la pop-up enregistrée : toutes les cartes ont le nouveau nom",
       all(seen, () => ["pop-up(T,T,n)", "T2,Salon(T2,T2,n)", "T2", "T2", 0, true]), seen);
+  }],
+  ["popup-nom-repris", async () => {
+    // T devient N, puis U devient T : la pop-up garde en mémoire deux cartes T, d'avant, et une carte U
+    const seen = await play(mix(VERSIONS, ENDS, ["seule", "dans une pile"]), async (profile, end, where) => {
+      const cards = popup([DP("T"), DP("T"), DP("U"), md("n")]);
+      const isAlone = where === "seule";
+      const s = server([DP("T"), isAlone ? cards : stack(cards, DP("U"))]);
+      const c = await client(s, { profile });
+      const u = await new User(c, at(1)).open();
+      const act = async () => {
+        await u.renameTemplate("T", "N");
+        await u.renameTemplate("U", "T");
+        await u.change(width(4));
+      };
+      await inPopup(u, 0, act, end, isAlone ? [] : ["cards", 0]);
+      await u.change({ title: "Salon" });
+      await u.save();
+      return [names(s), c.toasts.length];
+    });
+    const want = (id) => {
+      const inside = (/enregistrée/.test(id) ? "N4" : "N") + ",N,T,n)";
+      return [/seule/.test(id) ? "N,Salon(" + inside : "N,Salon(pop-up(" + inside + ",T)", 0];
+    };
+    verdict("popup-nom-repris", "Même chose quand un autre template prend ensuite l'ancien nom : chaque carte de la pop-up garde le sien", all(seen, want), wrong(seen, want));
+  }],
+  ["popup-decluttering", async () => {
+    // original decluttering-card : il reste sous l'ancien nom, et les cartes de la pop-up l'y trouveraient encore
+    const seen = await play(mix(VERSIONS, ENDS, ["seule", "dans une pile"]), async (profile, end, where) => {
+      const cards = popup([DP("O"), DP("O"), md("n")]);
+      const isAlone = where === "seule";
+      const s = server([DP("O"), isAlone ? cards : stack(cards, DP("O"))]);
+      s.dash.get("lovelace").config.decluttering_templates = { O: grid("o") };
+      const c = await client(s, { profile });
+      const u = await new User(c, at(1)).open();
+      const act = async () => {
+        await u.renameTemplate("O", "N");
+        await u.change(width(4));
+      };
+      await inPopup(u, 0, act, end, isAlone ? [] : ["cards", 0]);
+      await u.change({ title: "Salon" });
+      await u.save();
+      return [names(s), Object.keys(s.dash.get("lovelace").config.decluttering_templates).join(), c.toasts.length];
+    });
+    const want = (id) => {
+      const inside = (/enregistrée/.test(id) ? "N4" : "N") + ",N,n)";
+      return [/seule/.test(id) ? "N,Salon(" + inside : "N,Salon(pop-up(" + inside + ",N)", "O", 0];
+    };
+    verdict("popup-decluttering", "Même chose pour un template de decluttering-card, dont l'original reste : toutes les cartes de la pop-up ont le nouveau nom", all(seen, want), wrong(seen, want));
   }],
   ["popup-1x", async () => {
     // template 1.x du dashboard modifié depuis une carte de la pop-up : il va dans le stockage système
@@ -254,7 +302,7 @@ run("Bubble Card", [
       await saving;
       await s.idle(150);
       s.latency = () => 1;
-      const during = [name(u.config), names(s), c.toasts.splice(0).length];
+      const during = [name(u.config), names(s), c.said.splice(0).join()];
       await u.dialog.change(md("p2"));
       await u.idle();
       const child = u.dialog._params;
@@ -264,7 +312,7 @@ run("Bubble Card", [
       return during.concat(names(s), c.toasts.length, !u.dialog._params);
     });
     verdict("ouverte-pendant", "Carte d'une pop-up ouverte pendant que la pile qui la contient s'enregistre : son éditeur reste ouvert, un message dit que la pile est enregistrée, et la suite aussi",
-      all(seen, () => ["p", "Pile(T,pop-up(p))", 1, "Pile(T,pop-up(p2))", 0, true]), seen);
+      all(seen, () => ["p", "Pile(T,pop-up(p))", "Enregistré", "Pile(T,pop-up(p2))", 0, true]), seen);
   }]
 ]);
 

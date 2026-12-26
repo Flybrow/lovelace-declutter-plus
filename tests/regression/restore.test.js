@@ -1,6 +1,6 @@
 "use strict";
 // Récupérer un template : corbeille, import annulé, sauvegarde automatique
-const { Server, client, User, run, verdict, until, DP, md, tpl, view, lib, brief } = require("../simulated");
+const { Server, client, User, run, verdict, until, DP, md, tpl, view, lib, brief, mix, play, all, wrong } = require("../simulated");
 
 const dash = (...cards) => ({ views: [view(cards)] });
 const file = (templates) => JSON.stringify({ templates });
@@ -38,8 +38,8 @@ run("Récupération", [
     verdict("gros-import-annule", "Gros import (1,2 Mo) : restaurer un template ne fait pas perdre les autres versions", before().length + ok() === kept, { en_corbeille: kept, restaurés: ok(), restent: before().length });
   }],
   ["sauvegarde", async () => {
-    const all = Object.fromEntries(["a", "b", "c"].map((k) => [k, tpl(k)]));
-    const s = new Server({ system: lib(all) }).addDashboard("lovelace", dash(DP("a"), DP("b")));
+    const kept = Object.fromEntries(["a", "b", "c"].map((k) => [k, tpl(k)]));
+    const s = new Server({ system: lib(kept) }).addDashboard("lovelace", dash(DP("a"), DP("b")));
     const c = await client(s);
     await c.place(DP("a"));
     s.system = {}; // stockage de Home Assistant perdu
@@ -134,6 +134,73 @@ run("Récupération", [
       before === "local" && !own.T && brief(s.templates().T) === "système" && text() === "système" && s.trash().map((x) => brief(x.raw)).join() === "local" && u.config.template === "T",
       { avant: before, après: text(), dashboard: own, corbeille: s.trash(), carte_ouverte: u.config });
     verdict("suppression-homonyme-question", "La question le dit", u.c.confirms.length === 1 && /Le stockage système a aussi un template « T »/.test(u.c.confirms[0]) && !/Template introuvable/.test(u.c.confirms[0]), { questions: u.c.confirms });
+  }],
+  ["carte-rattachee", async () => {
+    // template de la carte ouverte supprimé, puis restauré, depuis sa boîte
+    const pick = async (u) => {
+      await u.closeManage();
+      await u.click(/^Utiliser un template existant/);
+      u.panel.querySelector(".tile").click();
+      await u.idle();
+      await u.manage();
+    };
+    const acts = {
+      "aussitôt": [() => {}, { template: "T", variables: { v: "a" } }],
+      "largeur changée": [(u) => u.change({ grid_options: { columns: 4 } }), { template: "T", grid_options: { columns: 4 }, variables: { v: "a" } }],
+      "autre template choisi": [pick, { template: "U" }],
+      "autre template restauré": [async (u) => { await u.deleteTemplate("U"); }, { template: "" }]
+    };
+    const seen = {};
+    for (const [id, [act]] of Object.entries(acts)) {
+      for (const own of [false, true]) {
+        const T = { default: { v: "" }, card: md("[[v]]") };
+        const s = new Server({ system: lib(own ? { U: tpl("u") } : { T, U: tpl("u") }) })
+          .addDashboard("lovelace", Object.assign(dash(DP("T", { variables: { v: "a" } })), own ? { declutter_plus_templates: { T } } : {}));
+        const c = await client(s);
+        const u = await new User(c).open();
+        await u.manage();
+        await u.deleteTemplate("T");
+        await act(u);
+        await u.restore(0);
+        const shown = u.config;
+        await u.closeManage();
+        await u.save();
+        const [saved] = s.cards("lovelace");
+        [shown, saved].forEach((x) => delete x.type);
+        seen[id + (own ? ", 1.x" : "")] = [shown, saved];
+      }
+    }
+    const isOk = Object.entries(seen).every(([id, [shown, saved]]) => {
+      const want = JSON.stringify(acts[id.replace(", 1.x", "")][1]);
+      return JSON.stringify(shown) === want && (JSON.stringify(saved) === want || !shown.template);
+    });
+    verdict("carte-rattachee", "Template de la carte ouverte supprimé puis restauré : elle le retrouve, avec ses valeurs, sauf si elle en a un autre", isOk, seen);
+  }],
+  ["carte-rattachee-pile", async () => {
+    // pile de deux cartes : le template de la première est supprimé, puis restauré, d'un onglet ou de l'autre
+    const vars = (v) => ({ variables: { v } });
+    const seconds = { "même template": DP("T", vars("b")), "autre template": DP("U", vars("b")), "sans template": DP("") };
+    const seen = await play(mix(Object.keys(seconds), [0, 1]), async (second, tab) => {
+      const T = { default: { v: "" }, card: md("[[v]]") };
+      const s = new Server({ system: lib({ T, U: T }) }).addDashboard("lovelace", dash({ type: "vertical-stack", cards: [DP("T", vars("a")), seconds[second]] }));
+      const c = await client(s);
+      const u = await new User(c).open();
+      await u.manage();
+      await u.deleteTemplate("T");
+      await u.closeManage();
+      const cards = () => u.config.cards.map((x) => x.template + ":" + ((x.variables || {}).v || "")).join();
+      const without = cards();
+      await u.tab(tab);
+      await u.manage().catch(() => u.click(/^Gérer/));
+      await u.restore(0);
+      return [without, cards()];
+    });
+    const want = (id) => {
+      const [second] = id.split(", ");
+      const left = seconds[second].template + ":" + (seconds[second].variables ? "b" : "");
+      return [":," + left, "T:a," + left];
+    };
+    verdict("carte-rattachee-pile", "Même chose dans une pile, restauré depuis l'un ou l'autre onglet : la carte qui l'avait le retrouve, et elle seule", all(seen, want), wrong(seen, want));
   }],
   ["coupure", async () => {
     // une demande ou une réponse perdue pendant la restauration : elle se fait quand même

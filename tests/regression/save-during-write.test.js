@@ -1,7 +1,8 @@
 "use strict";
 // Enregistrer de HA cliqué pendant qu'un template est en cours d'écriture : la carte garde ses
 // réglages, le template est écrit une seule fois, et un échec est dit
-const { Server, client, User, run, verdict, DP, GRID, clone, md, tpl, grid, view, lib, brief, until, wait, mix, play, all } = require("../simulated");
+const { Server, client, User, run, verdict, DP, GRID, CARD1, clone, md, tpl, grid, view, lib, brief, until, wait, mix, play, all } = require("../simulated");
+const { VERSIONS, names, secondCard } = require("../simulated/saving");
 
 const LATENCY = 40;
 const T = () => ({ card: { type: GRID, cards: [md("un [[n]]"), md("deux")] }, default: [{ n: "1" }] });
@@ -133,6 +134,39 @@ run("Enregistrer pendant une écriture", [
     u2.dialog.cancel();
     await s2.idle(LATENCY * 3 + 60);
     verdict("boite-fermee-reussie", "Même chose quand l'écriture réussit : aucune notification", brief(s2.templates().T) === "un [[n]]+deux+deux" && !u2.c.toasts.length, { template: brief(s2.templates().T), notifications: u2.c.toasts });
+  }],
+  ["autre-carte", async () => {
+    // Annuler, puis une autre carte enregistrée avant la fin de l'écriture, refusée : l'échec n'est pas le sien
+    const seen = await play(mix(VERSIONS, ["aperçu", "éditeur d'une carte du template"], ["existante", "nouvelle"]), async (profile, from, kind) => {
+      const s = new Server({ system: lib({ T: T(), U: tpl("u") }) }).addDashboard("lovelace", { views: [view([DP("T"), DP("U")])] });
+      const c = await client(s, { profile });
+      const u = await new User(c).open();
+      s.fail(refused("declutter_plus"));
+      if (from === "aperçu") {
+        s.latency = () => 80;
+        await duplicate(u);
+      } else {
+        const parent = u.dialog._params;
+        await u.menu(1, "ll-edit-card");
+        await u.other(parent);
+        await u.dialog.change(md("deux bis"));
+        await u.idle();
+        s.latency = () => 80;
+        u.dialog.save();
+      }
+      await wait(10);
+      u.dialog.cancel();
+      await c.closed(1000);
+      if (kind === "existante") c.showCard(CARD1);
+      else (await c.openPicker()).pick(DP("U"));
+      await secondCard(new User(c, CARD1));
+      const early = !c.toasts.length;
+      await c.dialog().save();
+      await s.idle(200);
+      return [early, names(s), c.toasts.map((x) => /Refus/.test(x)).join(), brief(s.templates().T)];
+    });
+    verdict("autre-carte", "Écriture refusée, demandée depuis une autre carte : la carte suivante est enregistrée du premier coup, et le refus est dit",
+      all(seen, (id) => [true, /existante/.test(id) ? "T,U8" : "T,U,U8", "true", "un [[n]]+deux"]), seen);
   }],
   ["apercu-pendant", async () => {
     // bouton de l'aperçu cliqué alors qu'Enregistrer attend le serveur : la fin de l'enregistrement fermerait

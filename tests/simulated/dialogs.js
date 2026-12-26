@@ -257,9 +257,10 @@ function defineEditDialog(page, profile) {
       try {
         await this._params.saveCardConfig(this._cardConfig);
         this._dirtySlices.forEach((s) => { s.initial = clone(s.current); s.normalizedInitial = clone(s.current); });
+        c.say(c.hass.localize("ui.common.successfully_saved"));
         this.closeDialog();
       } catch (e) {
-        c.toasts.push(e.message);
+        c.say(e.message);
       }
     }
   }
@@ -289,9 +290,10 @@ function defineEditDialog(page, profile) {
       try {
         await this._params.saveCardConfig(this._cardConfig);
         this._leave = true;
+        c.say(c.hass.localize("ui.common.successfully_saved"));
         this.closeDialog();
       } catch (e) {
-        c.toasts.push(e.message);
+        c.say(e.message);
       }
     }
   }

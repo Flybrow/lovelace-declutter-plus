@@ -187,6 +187,32 @@ run("Templates propres à un dashboard", [
     const seen = [...(await shows(s, "lovelace")), ...(await shows(s, "autre"))];
     verdict("renommer-bibliotheque", "Template 1.x utilisé aussi ailleurs renommé : toutes les cartes qui l'affichaient suivent, celles qui en affichent un autre non", seen.join() === "t,t,x,t", { affiche: seen, cartes: ["lovelace", "autre"].map((x) => cardsOf(s, x)), messages: u.notices });
   }],
+  ["contenu-dans-un-partage", async () => {
+    // B, partagé, contient T : sur ce dashboard il montre le sien, qui n'est pas celui du stockage système
+    const start = (shared, isShown) => new Server({ system: lib({ T: shared, B: grid("b", DP("T")) }) })
+      .addDashboard("lovelace", dashboard([DP("T")].concat(isShown ? [DP("B")] : []), { T: tpl("ici") }))
+      .addDashboard("autre", dashboard([DP("B")]));
+    const rename = async (s, answer) => {
+      const c = await client(s);
+      const u = await new User(c).open();
+      c.answers.push(answer);
+      await u.renameTemplate("T", "N");
+      await u.save();
+      return [(await shows(s, "lovelace")).join(), (await shows(s, "autre")).join(), c.confirms.length, /aussi contenu dans : B\. Sur ce dashboard, un autre template/.test(c.confirms[0])];
+    };
+    const seen = {
+      accepté: await rename(start(tpl("système"), true), true),
+      refusé: await rename(start(tpl("système"), true), false),
+      "même contenu": await rename(start(Object.assign(tpl("ici"), { description: "x" }), true), true),
+      "pas affiché": await rename(start(tpl("système"), false), true)
+    };
+    const want = {
+      accepté: ["ici,b+système", "b+système", 1, true], refusé: ["ici,b+ici", "b+système", 1, true],
+      "même contenu": ["ici,b+ici", "b+ici", 1, false], "pas affiché": ["ici", "b+système", 1, false]
+    };
+    verdict("contenu-dans-un-partage", "Template 1.x contenu dans un template partagé, renommé : la question annonce que celui-ci en montrera un autre, et rien d'autre ne change",
+      JSON.stringify(seen) === JSON.stringify(want), seen);
+  }],
   ["autre-onglet", async () => {
     // stockage 1.x : un autre onglet y ajoute un template pendant l'écriture (corbeille déjà écrite)
     const make = () => new Server().addDashboard("lovelace", dashboard([DP("T")])).addDashboard("declutter-plus", { views: [], [OWN]: { T: grid("un", "deux") } }, { show_in_sidebar: false });

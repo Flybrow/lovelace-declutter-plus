@@ -5,14 +5,23 @@ const { clone, wait } = require("./tools");
 
 const valueOf = (server, key) => ({ value: key in server.system ? clone(server.system[key]) : null });
 
+const updateEvent = (urlPath) => ({ event_type: "lovelace_updated", data: { url_path: urlPath }, origin: "LOCAL" });
+
 function directConnection(server, user) {
   return {
     sendMessagePromise: (msg) => server.handle(clone(msg), user),
+    // seul lovelace_updated est simulé
+    subscribeEvents: async (cb) => {
+      await wait(server.latency({ type: "subscribe_events" }, user));
+      const failure = server._failure({ type: "subscribe_events" });
+      if (failure) throw failure;
+      return server.onUpdated(user, (urlPath) => cb(updateEvent(urlPath)));
+    },
     subscribeMessage: async (cb, msg) => {
-      await wait(server.latency(msg));
+      await wait(server.latency(msg, user));
       const failure = server._failure(msg);
       if (failure) throw failure;
-      const sub = { key: msg.key, user: user.id, cb: (event) => setTimeout(() => cb(event), 0) };
+      const sub = { key: msg.key, user: user.id, cb: (event) => setTimeout(() => cb(event), server.back(user)) };
       server.subs.push(sub);
       cb(valueOf(server, msg.key));
       return () => server.subs.splice(server.subs.indexOf(sub), 1);
@@ -35,6 +44,7 @@ async function realConnection(server, user) {
     if (!link.up) throw 1; // ERR_CANNOT_CONNECT
     const listeners = { message: new Set(), close: new Set() };
     const subs = [];
+    const ends = []; // arrêt des abonnements aux événements
     const socket = {
       OPEN: 1,
       readyState: 1,
@@ -45,6 +55,7 @@ async function realConnection(server, user) {
         if (socket.readyState !== 1) return;
         socket.readyState = 3;
         subs.forEach((x) => server.subs.splice(server.subs.indexOf(x), 1));
+        ends.forEach((end) => end());
         [...listeners.close].forEach((f) => f());
       },
       send: async (text) => {
@@ -59,8 +70,14 @@ async function realConnection(server, user) {
           setTimeout(() => link.cut(ms), 0);
           return;
         }
+        if (msg.type === "subscribe_events") {
+          await wait(server.latency(msg, user));
+          ends.push(server.onUpdated(user, (urlPath) => reply({ id: msg.id, type: "event", event: updateEvent(urlPath) })));
+          reply({ id: msg.id, type: "result", success: true, result: null });
+          return;
+        }
         if (msg.type === "frontend/subscribe_system_data") {
-          await wait(server.latency(msg));
+          await wait(server.latency(msg, user));
           const sub = { key: msg.key, cb: (event) => reply({ id: msg.id, type: "event", event }) };
           server.subs.push(sub);
           subs.push(sub);

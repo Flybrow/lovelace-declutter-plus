@@ -2,70 +2,12 @@
 // Enregistrer une carte la met à sa place dans le dashboard tel qu'il est à ce moment-là : cartes
 // ajoutées ou supprimées entre-temps, réponse perdue, deux enregistrements à la suite, dashboard quitté
 // puis rouvert, autre onglet, très grand dashboard. Rien d'autre ne change.
-const { Server, client, User, run, verdict, allowError, DP, CARD0, CARD1, clone, md, tpl, grid, view, lib, shows, until, wait, mix, play, all } = require("../simulated");
+const { Server, client, User, run, verdict, allowError, DP, CARD0, CARD1, clone, md, tpl, grid, view, lib, shows, until, wait, mix, play, all, wrong } = require("../simulated");
+const { SAVE, VERSIONS, KINDS, PLACES, at, width, name, names, own, inSections, server, open, change, changed, saveAndLeave, leaveShown, secondCard, native, page } = require("../simulated/saving");
 
 const OWN = "declutter_plus_templates";
-const SAVE = { type: "lovelace/config/save" };
-const VERSIONS = ["2026.10", "2026.12"]; // HA enregistre une carte existante autrement depuis 2026.11
-const KINDS = ["existante", "nouvelle"];
-const PLACES = ["système", "1.x"]; // où sont les templates : dans l'un ou l'autre cas, le geste écrit autre chose
-const at = (index) => ["views", 0, "sections", 0, "cards", index];
-const width = (columns) => ({ grid_options: { columns } });
-// « T4 » : carte du template T, sur quatre colonnes
-const name = (x) => (x ? (x.content || x.template || x.type) + (x.grid_options ? x.grid_options.columns : "") : "vide");
-const names = (s, path) => s.cards(path || "lovelace").map(name).join();
-const own = (s, path) => Object.keys(s.own(path || "lovelace")).join();
-const inSections = (config) => config.views[0].sections.map((x) => x.cards.map(name).join()).join("|");
-
-const server = (cards, place) => {
-  const templates = { T: grid("t", "t bis"), U: grid("u") };
-  const s = new Server({ system: lib(place === "1.x" ? { Z: tpl("z") } : templates) });
-  s.users.u1 = { declutter_plus_prefs: { skip_decluttering_import: true } };
-  return s.addDashboard("lovelace", Object.assign({ views: [view(cards)] }, place === "1.x" ? { [OWN]: templates } : {}));
-};
-// ouvre la carte existante de cette place, ou en ajoute une
-const open = async (c, what) => {
-  const u = new User(c, typeof what === "number" ? at(what) : undefined);
-  return typeof what === "number" ? u.open() : u.newCard(what);
-};
-// geste qui change aussi le dashboard : U renommé, ou T (1.x) modifié, donc déplacé
-const change = (u, place) => (place === "1.x" ? u.duplicate(1) : u.renameTemplate("U", "U2"));
-const changed = (cards, place) => (place === "1.x" ? cards : cards.replace("U", "U2"));
-// change le template T sans attendre la fin de l'écriture, enregistre la carte, puis Annuler
-// aussitôt : la boîte se ferme, l'enregistrement continue
-const saveAndLeave = async (u) => {
-  u.c.fire(u.bars[1], "ll-duplicate-card", { path: u.bars[1].path });
-  const saving = u.dialog.save();
-  await wait(5);
-  u.dialog.cancel();
-  await u.c.closed(1000);
-  return { saving };
-};
-// même chose sans toucher au template : la page montre déjà la carte, dont le message attend la lecture du
-// dashboard ; seule la première est lente
-const leaveShown = async (u, s, what) => {
-  let reads = 0;
-  s.latency = (message) => (message.type === "lovelace/config" && !reads++ ? 300 : 20);
-  const saving = u.dialog.save();
-  await until(() => (what || /4/).test(page(u.c)), what ? 100 : 1500);
-  u.dialog.cancel();
-  await u.c.closed(1000);
-  return { saving };
-};
-// deuxième carte (template U), ouverte pendant ce temps : change sa largeur, sans attendre le serveur
-const secondCard = async (u) => {
-  const { _params } = await u.c.shown((x) => x.template === "U");
-  await wait(20);
-  await u.dialog.change(Object.assign(u.config, width(8)));
-  await until(() => u.dialog._params === _params && u.dialog.isDirtyState, 1500);
-};
-// geste de l'utilisateur avec Home Assistant, sur le dashboard affiché
-const native = (c, act) => {
-  const next = clone(c.root.lovelace.config);
-  act(next.views[0].sections[0].cards);
-  return c.root.lovelace.saveConfig(next);
-};
-const page = (c) => c.root.lovelace.config.views[0].sections[0].cards.map(name).join();
+// questions : garder sa version, mais ne pas ajouter de nouveau une carte disparue
+const keepOnly = (c) => { c.w.confirm = (text) => !/ajouter de nouveau/.test(text); };
 
 run("Une carte s'enregistre à sa place", [
   ["grand-dashboard", async () => {
@@ -327,23 +269,24 @@ run("Une carte s'enregistre à sa place", [
     // carte, et le geste suivant les effacerait
     const cases = {
       "refus du serveur": [async (c, s) => { await native(c, (cards) => cards.push(md("n"))); s.fail(SAVE); }, { existante: "T4,U,n", nouvelle: "T,U,T4,n" }, 1],
-      "carte supprimée": [(c) => native(c, (cards) => cards.shift()), { existante: "U" }, 1],
-      "deux cartes refusées": [async (c, s) => {
+      "deux cartes refusées": [async (c, s, go) => {
         c.showCard(CARD1);
         const u = new User(c, CARD1);
         await secondCard(u);
         s.fail(Object.assign({ times: 2 }, SAVE));
-        await u.dialog.save();
+        const saving = u.dialog.save();
+        go();
+        await saving;
         await u.cancel();
       }, { existante: "T,U", nouvelle: "T,U" }, 2]
     };
-    const seen = await play(mix(VERSIONS, KINDS, Object.keys(cases)).filter(([, kind, id]) => cases[id][1][kind]), async (profile, kind, id) => {
+    const seen = await play(mix(VERSIONS, KINDS, Object.keys(cases)), async (profile, kind, id) => {
       const s = server([DP("T"), DP("U")]);
       const c = await client(s, { profile });
       const u = await open(c, kind === "existante" ? 0 : DP("T"));
       await u.change(width(4));
-      const { saving } = await leaveShown(u, s);
-      await cases[id][0](c, s);
+      const { saving, go } = await leaveShown(u, s);
+      await cases[id][0](c, s, go);
       await saving;
       await s.idle(200);
       const shown = page(c);
@@ -367,6 +310,7 @@ run("Une carte s'enregistre à sa place", [
       if (what === "carte supprimée") {
         await u.open();
         s.cards("lovelace").splice(1, 1);
+        c.answers.push(false); // l'ajouter de nouveau ?
       } else {
         s.dash.get("lovelace").config.views.push(view([DP("T")]));
         s.online();
@@ -644,11 +588,12 @@ run("Une carte s'enregistre à sa place", [
         else Object.assign(cards[what === "la même carte" ? 0 : 1], width(9));
       });
       await u.change(width(4));
+      keepOnly(c);
       await u.save();
-      const told = c.toasts.length === 1 && /n'est plus dans le dashboard/.test(c.toasts[0]);
+      const told = c.toasts.join() === "Rien n'a été enregistré.";
       return [names(s), told ? wanted[kind][what] : page(c), told];
     });
-    verdict("autre-onglet", "Dashboard modifié dans un autre onglet pendant qu'une carte est ouverte ici : l'enregistrer garde les deux modifications, et la page les montre ; si la carte y a été remplacée, un message le dit", all(seen, (id) => {
+    verdict("autre-onglet", "Dashboard modifié dans un autre onglet pendant qu'une carte est ouverte ici : l'enregistrer garde les deux modifications, et la page les montre ; si la carte y a été remplacée, une question est posée, et rien n'est enregistré si on refuse", all(seen, (id) => {
       const [, kind, what] = id.split(", ");
       return [wanted[kind][what], wanted[kind][what], kind === "existante" && what === "la remplace"];
     }), seen);
@@ -810,15 +755,40 @@ run("Une carte s'enregistre à sa place", [
       await other.root.lovelace.saveConfig(next);
       const before = inSections(s.dash.get("lovelace").config);
       await u.change(width(4));
+      keepOnly(c);
       await u.save();
       const now = inSections(s.dash.get("lovelace").config);
       return [now === before ? null : now, c.toasts.map((x) => x.slice(0, 11)).join()];
     });
-    verdict("section-remplacee", "Section changée dans un autre onglet : la carte y est enregistrée ; si la carte ou la vue n'y est plus, rien n'est enregistré et un message le dit", all(seen, (id) => {
+    verdict("section-remplacee", "Section changée dans un autre onglet : la carte y est enregistrée ; si la carte ou la vue n'y est plus, rien n'est enregistré sans accord et un message le dit", all(seen, (id) => {
       const [, kind, ...rest] = id.split(", ");
-      const want = cases[rest.join(", ")][kind === "existante" ? 2 : 3];
-      return [want, want ? "" : "Cette carte"];
+      const [, , existing, added] = cases[rest.join(", ")];
+      const want = kind === "existante" ? existing : added;
+      return [want, want ? "" : added ? "Rien n'a ét" : "Cette carte"]; // une section, où l'ajouter de nouveau, existe encore
     }), seen);
+  }],
+  ["section-supprimee", async () => {
+    // une section du même genre est ajoutée dans un autre onglet boîte ouverte, la page est relue, puis la section de
+    // la carte est supprimée ailleurs, avant ou pendant l'enregistrement
+    const section = (heading, ...cards) => ({ type: "grid", cards: [{ type: "heading", heading }].concat(cards) });
+    const seen = await play(mix(VERSIONS, KINDS, ["avant", "pendant"]), async (profile, kind, when) => {
+      const s = server([]);
+      const write = (act) => s.write("lovelace", { views: s.dash.get("lovelace").config.views.map((v) => Object.assign({}, v, { sections: act(v.sections) })) });
+      write(() => [section("A", DP("T"), DP("U"))]);
+      const c = await client(s, { profile });
+      const u = await open(c, kind === "existante" ? 1 : DP("T"));
+      write((list) => [section("S", DP("T"))].concat(list));
+      s.online();
+      await s.idle();
+      const remove = () => write((list) => list.filter((x) => x.cards[0].heading !== "A"));
+      await u.change(width(4));
+      if (when === "avant") remove();
+      else s.before({ type: "lovelace/config" }, remove);
+      await u.save();
+      await s.idle();
+      return [inSections(s.dash.get("lovelace").config), c.toasts.map((x) => x.slice(0, 11)).join(), !!u.dialog._params];
+    });
+    verdict("section-supprimee", "Section de la carte supprimée dans un autre onglet, une autre du même genre à côté : la carte n'y va pas, et n'y remplace rien", all(seen, () => ["heading,T", "Cette carte", true]), seen);
   }],
   ["cartes-ajoutees", async () => {
     // Home Assistant enregistrerait la nouvelle carte dans la version d'avant ces ajouts
@@ -852,9 +822,39 @@ run("Une carte s'enregistre à sa place", [
     verdict("en-tete", "Carte de l'en-tête d'une vue : un refus est signalé, la carte s'enregistre ensuite, et le template renommé entre-temps le reste",
       all(seen, () => ["U2", "T4", "center", true, true]), seen);
   }],
+  ["en-tete-ailleurs", async () => {
+    // il n'y a de place que pour une carte : celle qu'un autre y a mise reste
+    allowError(/n'est plus dans le dashboard/);
+    const acts = {
+      "changée": (header) => { header.card = DP("T", { variables: { v: "b" } }); },
+      "remplacée": (header) => { header.card = DP("U"); },
+      "supprimée": (header) => { delete header.card; }
+    };
+    const cases = mix(VERSIONS, Object.keys(acts)).map((x) => [...x, "existante"]).concat(mix(VERSIONS, ["remplacée"], ["nouvelle"]));
+    const seen = await play(cases, async (profile, act, kind) => {
+      const s = server([DP("U")]);
+      const [first] = s.dash.get("lovelace").config.views;
+      first.header = Object.assign({ layout: "center" }, kind === "existante" ? { card: DP("T") } : {});
+      const c = await client(s, { profile });
+      const u = new User(c);
+      c.showHeader(kind === "existante" ? undefined : DP("T"));
+      await u.other(null);
+      await u.change(width(4));
+      acts[act](first.header);
+      await u.save();
+      const { header } = s.dash.get("lovelace").config.views[0];
+      return [name(header.card), (header.card.variables || {}).v || "", header.layout, c.confirms.map((x) => x.slice(0, 32)).join(), c.toasts.map((x) => x.slice(0, 11)).join(), !!u.dialog._params];
+    });
+    const want = (id) => {
+      if (/changée/.test(id)) return ["T4", "b", "center", "Cette carte a été modifiée ou re", "", false];
+      if (/supprimée/.test(id)) return ["T4", "", "center", "Cette carte n'est plus dans le d", "", false];
+      return ["U", "", "center", "", "Cette carte", true];
+    };
+    verdict("en-tete-ailleurs", "Carte de l'en-tête changée, supprimée ou remplacée ailleurs pendant que sa boîte est ouverte : rien n'y est écrasé sans le dire", all(seen, want), wrong(seen, want));
+  }],
   ["vue-disparue", async () => {
     // nouvelle carte d'en-tête ; sa vue est supprimée dans un autre onglet. Home Assistant laisse cet échec
-    // sans suite ; depuis 2026.11, il refuse lui-même si la page le sait déjà
+    // sans suite ; depuis 2026.11, il refuse lui-même, en anglais, si la page le sait déjà
     allowError(/n'est plus dans le dashboard/);
     const seen = await play(mix(VERSIONS, ["page relue", "pas encore relue"]), async (profile, reload) => {
       const s = server([DP("U")]);
@@ -872,7 +872,7 @@ run("Une carte s'enregistre à sa place", [
       return [s.dash.get("lovelace").config.views.length, names(s), c.toasts.map((x) => x.slice(0, 11)).join(), !!u.dialog._params];
     });
     verdict("vue-disparue", "Nouvelle carte d'en-tête d'une vue supprimée entre-temps : un message le dit et la boîte reste ouverte",
-      all(seen, (id) => [1, "U", id === "2026.12, page relue" ? "Cannot edit" : "Cette carte", true]), seen);
+      all(seen, () => [1, "U", "Cette carte", true]), seen);
   }],
   ["titre-de-section", async () => {
     // ancien titre de section : HA l'affiche comme une carte, la place des autres est décalée ; une section

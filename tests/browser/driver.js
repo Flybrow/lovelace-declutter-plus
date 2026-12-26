@@ -167,14 +167,16 @@ function page(ws) {
   // vrai clic de souris au centre de l'élément (ou à fx, fy de sa taille), une fois qu'il ne bouge
   // plus. Refait s'il ne l'a pas atteint : une boîte peut grandir au même moment.
   p.click = async (element, opts) => {
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 6; i++) {
       const at = await aim(element, opts);
       await p.mouse("mouseMoved", at, 0);
       // ce qui n'apparaît qu'au survol (calque d'une carte en mode édition) n'est cliquable qu'une fois affiché
       await p.js("await new Promise((next) => requestAnimationFrame(() => requestAnimationFrame(next))); return true");
+      // déplacé depuis (liste qui se charge) : le clic tomberait sur son voisin
+      if (i < 5 && !(await p.js(`return window.__still()`))) continue;
       await p.mouse("mousePressed", at, 1);
       await p.mouse("mouseReleased", at, 0);
-      if (await p.until("window.__hit === true", 300)) return at;
+      if (await p.until("window.__hit === true", 1500)) return at;
     }
     throw new Error("le clic n'atteint pas l'élément : " + element);
   };
@@ -191,6 +193,10 @@ function page(ws) {
         r = same ? n : place();
       }
       window.__hit = false;
+      window.__still = () => {
+        const n = el.getBoundingClientRect();
+        return el.isConnected && Math.abs(n.x - r.x) < 1 && Math.abs(n.y - r.y) < 1;
+      };
       el.addEventListener("click", () => { window.__hit = true; }, { capture: true, once: true });
       return { x: r.x + r.width * ${fx}, y: r.y + r.height * ${fy} };`, ms);
     if (!at) throw new Error("élément introuvable ou invisible : " + element);

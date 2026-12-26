@@ -27,7 +27,8 @@ async function openInPopup(u, index, at) {
     else delete dialog.closeDialog;
     if (!close.call(dialog)) return false;
     const config = changeAt(original, place, (x) => Object.assign({}, x, { cards }));
-    const back = Object.assign({}, parent, { cardConfig: config });
+    // dans une pile, Bubble Card copie tout ; seule, ses autres cartes restent les mêmes objets
+    const back = Object.assign({}, parent, { cardConfig: place.length ? clone(config) : config });
     dialog.showDialog(back).then(() => wait(16)).then(() => {
       // Enregistrer est actif si la pop-up en est différente (2026.10 et plus)
       const slice = dialog._params === back && dialog._dirtySlices && dialog._dirtySlices.get("__default__");

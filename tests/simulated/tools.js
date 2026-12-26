@@ -60,7 +60,8 @@ async function play(cases, act) {
   return seen;
 }
 
-// Résultats de play, tous comme voulu
+// Résultats de play, tous comme voulu ; sinon, ceux qui ne le sont pas
 const all = (seen, want) => Object.entries(seen).every(([id, x]) => same(x, want(id)));
+const wrong = (seen, want) => Object.entries(seen).filter(([id, x]) => !same(x, want(id))).map(([id, x]) => id + " -> " + JSON.stringify(x) + ", voulu " + JSON.stringify(want(id)));
 
-module.exports = { clone, same, wait, until, deepFreeze, changeAt, mix, play, all };
+module.exports = { clone, same, wait, until, deepFreeze, changeAt, mix, play, all, wrong };
