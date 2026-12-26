@@ -2,6 +2,14 @@
 
 🇬🇧 **[English version](CHANGELOG.md)**
 
+## 2.0.8 — 26 décembre 2026
+
+- **Cartes qui se chevauchent** dans un template à plusieurs cartes : la hauteur réglée dans un
+  template placé parmi elles est maintenant un minimum, la carte grandit si son contenu est plus
+  haut (défaut de la 2.0.7).
+- Les **hauteurs décimales** (2,4 rangées, avec Bubble Card) sont respectées : elles étaient
+  arrondies, et la carte débordait sur la suivante.
+
 ## 2.0.7 — 26 décembre 2026
 
 ### Enregistrement

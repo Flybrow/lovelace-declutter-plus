@@ -2,6 +2,13 @@
 
 🇫🇷 **[Version française](CHANGELOG.fr.md)**
 
+## 2.0.8 — 26 December 2026
+
+- **Overlapping cards** in a template with several cards: the height set in a template placed
+  among them is now a minimum, the card grows if its content is taller (bug introduced in 2.0.7).
+- **Decimal heights** (2.4 rows, with Bubble Card) are respected: they were rounded, and the card
+  overflowed onto the next one.
+
 ## 2.0.7 — 26 December 2026
 
 ### Saving

@@ -6,9 +6,9 @@
 (function () {
   "use strict";
 
-  const VERSION = "2.0.7";
+  const VERSION = "2.0.8";
   // repère de build, changé à chaque publication d'une même version (cache navigateur)
-  const BUILD = "2026-12-26.2";
+  const BUILD = "2026-12-26.1";
   const CARD_TAG = "declutter-plus-card";
   const PASTE_TAG = "declutter-plus-paste-card";
   const ELEMENT_TAG = "declutter-plus-element";
@@ -4952,9 +4952,13 @@
     ".dp-cell{position:relative;min-width:0;grid-column:span " + GRID_COLUMNS + "}" +
     ".dp-cell>*{display:block}" +
     // hauteur réglée en rangées : mêmes mesures que dans une section
-    ".dp-cell.dp-fit{grid-row:span var(--dp-rows);" +
+    ".dp-cell.dp-fit{grid-row:span var(--dp-span);" +
     "height:calc(var(--dp-rows)*(var(--ha-section-grid-row-height,56px) + var(--row-gap,8px)) - var(--row-gap,8px))}" +
     ".dp-cell.dp-fit>*{height:100%}" +
+    // hauteur réglée dans le template affiché : un minimum, un contenu plus haut chevaucherait la carte suivante
+    ".dp-cell.dp-least{display:grid;grid-template-columns:minmax(0,1fr);" +
+    "min-height:calc(var(--dp-rows)*(var(--ha-section-grid-row-height,56px) + var(--row-gap,8px)) - var(--row-gap,8px))}" +
+    ".dp-cell.dp-least>*{height:100%}" +
     // case masquée par sa carte (visibilité, pop-up fermée) : ne réserve pas de place
     ".dp-cell:has(>hui-card[hidden]),.dp-cell:has(>hui-card[style*='display: none']){display:none}" +
     ".dp-hidden{grid-column:1/-1;font-size:12px;color:var(--secondary-text-color);text-align:center;padding:4px 8px;" +
@@ -5045,9 +5049,17 @@
     return given !== undefined ? typeof given === "number" : hasRows(shown.config, card._child);
   }
 
+  // Carte sans hauteur propre, posée telle quelle ou affichée par un template
+  function fillsSpace(config, el) {
+    if (!isTemplateCard(config)) return isObject(config) && FILL_RE.test(config.type);
+    const card = el && (el._element || el);
+    return !!card && !card._listed && !!card._rendered && fillsSpace(card._rendered.config, card._child);
+  }
+
   // Taille d'une carte dans la grille. Largeur : grid_options de la carte, sinon sa taille
   // habituelle (getGridOptions), sinon pleine largeur. Hauteur : celle qui lui est donnée (hasRows),
-  // dans les limites de la carte ; sinon rows vaut 0, la carte prend sa hauteur naturelle.
+  // dans les limites de la carte ; sinon rows vaut 0, la carte prend sa hauteur naturelle. isLeast :
+  // hauteur réglée dans le template affiché, la carte grandit si son contenu est plus haut.
   function gridSize(config, el) {
     let usual = null;
     try {
@@ -5057,14 +5069,15 @@
     let columns = limits.columns;
     if (columns === undefined || columns === null || columns === "full") columns = GRID_COLUMNS;
     columns = Math.round(Number(columns));
-    let rows = hasRows(config, el) && typeof limits.rows === "number" ? Math.round(limits.rows) : 0;
+    let rows = hasRows(config, el) && typeof limits.rows === "number" ? limits.rows : 0; // décimal possible (Bubble Card)
     if (rows) {
       if (typeof limits.min_rows === "number") rows = Math.max(rows, limits.min_rows);
       if (typeof limits.max_rows === "number") rows = Math.min(rows, limits.max_rows);
     }
     return {
       columns: isFinite(columns) ? Math.max(1, Math.min(GRID_COLUMNS, columns)) : GRID_COLUMNS,
-      rows: Math.max(0, rows)
+      rows: Math.max(0, rows),
+      isLeast: givenSize(config).rows === undefined && !fillsSpace(config, el)
     };
   }
 
@@ -5074,8 +5087,10 @@
       cells.forEach(function (cell) {
         const size = gridSize(cell.config, cell.card);
         cell.el.style.gridColumn = "span " + size.columns;
-        cell.el.classList.toggle("dp-fit", !!size.rows);
+        cell.el.classList.toggle("dp-fit", !!size.rows && !size.isLeast);
+        cell.el.classList.toggle("dp-least", !!size.rows && size.isLeast);
         cell.el.style.setProperty("--dp-rows", String(size.rows));
+        cell.el.style.setProperty("--dp-span", String(Math.max(1, Math.round(size.rows))));
       });
     };
     apply();

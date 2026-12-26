@@ -216,10 +216,14 @@ async function session(version, scenario, o) {
   };
   x.pick = async (pattern) => {
     await x.byCard();
+    const isShut = (ms) => p.until(`const k = __picker(); return !(k && k._params)`, ms);
     for (let i = 0; i < 6; i++) {
       await wait(500);
-      await p.click(`__q(".card", __picker()).find((c) => ${pattern}.test(__text(c.querySelector(".card-header") || c)))`, { fy: 0.2 });
-      if (await p.until(`const k = __picker(); return !(k && k._params)`, 2000)) return;
+      // PC chargé : l'éditeur peut s'ouvrir bien après le clic, et le sélecteur se fermer pendant qu'on recommence
+      if (i && (await isShut(1))) return;
+      const failed = await p.click(`__q(".card", __picker()).find((c) => ${pattern}.test(__text(c.querySelector(".card-header") || c)))`, { fy: 0.2 }).then(() => null, (e) => e);
+      if (await isShut(6000)) return;
+      if (failed) throw failed;
     }
     throw new Error("carte " + pattern + " non choisie : sélecteur toujours ouvert");
   };

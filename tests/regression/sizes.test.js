@@ -61,16 +61,21 @@ run("Tailles et conditions", [
     const T = {
       haute: sized({ columns: 6, rows: 3 }), dedans: { card: tile("a", null, { grid_options: { rows: 4 } }) }, niveau: { card: DP("haute") },
       variable: sized({ rows: "[[h]]" }, null, { default: { h: 2 } }), large: sized({ columns: 4 }),
+      decimale: { card: tile("a", null, { grid_options: { rows: 2.4 } }) },
       libre: sized({ rows: "auto" }, tile("a", null, { grid_options: { rows: 4 } })),
       T: grid(DP("haute"), DP("dedans"), DP("niveau"), DP("variable", { variables: { h: 5 } }), DP("haute", { grid_options: { rows: 2 } }),
-        DP("haute", { grid_options: { rows: "auto" } }), DP("large"), DP("libre"))
+        DP("haute", { grid_options: { rows: "auto" } }), DP("large"), DP("libre"), DP("decimale"), tile("b", 6, { grid_options: { rows: 2.4 } }))
     };
     const s = new Server({ system: lib(T) }).addDashboard("lovelace", { views: [view([])] });
     const c = await client(s);
     const card = await c.place(DP("T"));
-    const rows = every(card).filter((x) => x.classList.contains("dp-cell")).map((x) => (x.classList.contains("dp-fit") ? Number(x.style.getPropertyValue("--dp-rows")) : 0));
-    verdict("hauteur-du-template", "Hauteur réglée dans un template placé parmi les cartes d'un autre : respectée, sauf autre choix sur sa carte",
-      rows.join() === "3,4,3,5,2,0,0,0", rows);
+    // « 3+ » : au moins 3 rangées, la carte grandit si son contenu est plus haut, au lieu de chevaucher la suivante
+    const rows = every(card).filter((x) => x.classList.contains("dp-cell")).map((x) => {
+      const [fit, least] = ["dp-fit", "dp-least"].map((name) => x.classList.contains(name));
+      return fit || least ? x.style.getPropertyValue("--dp-rows") + (least ? "+" : "") + (fit && least ? "?" : "") : 0;
+    });
+    verdict("hauteur-du-template", "Hauteur réglée dans un template placé parmi les cartes d'un autre : un minimum, sauf autre choix sur sa carte",
+      rows.join() === "3+,4+,3+,5+,2,0,0,0,2.4+,2.4", rows);
   }],
   ["retirer-une-carte", async () => {
     // deux cartes, une est retirée : ce qui était variable ou réglé sur l'ensemble doit rester
