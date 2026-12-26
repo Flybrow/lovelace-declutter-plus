@@ -2,6 +2,213 @@
 
 🇬🇧 **[English version](CHANGELOG.md)**
 
+## 2.0.6 — 26 décembre 2026
+
+### Enregistrement
+
+- **Connexion coupée** pendant un enregistrement : l'éditeur attend son retour,
+  vérifie si la modification a été faite, et la fait sinon (une erreur s'affichait, et
+  recommencer pouvait ajouter une carte, une section ou un template en double).
+- **Enregistrer** ou **Annuler** cliqué pendant qu'une modification du template est
+  encore en cours d'enregistrement : elle va à son terme, et les réglages de la carte
+  sont gardés (ils pouvaient être perdus). Si elle échoue, la fenêtre reste ouverte avec
+  le message ; si elle est déjà fermée, une notification le dit.
+- **Autre carte ouverte** pendant ce temps : la fenêtre garde cette carte et ce que vous
+  y tapez (la précédente pouvait prendre sa place).
+- **Autre dashboard ouvert** : une modification en cours se termine dans le sien, et
+  l'éditeur n'y propose que ses propres templates (ceux du dashboard précédent restaient
+  dans la liste).
+- **Dashboard modifié ailleurs** (autre onglet, autre administrateur) pendant que
+  l'éditeur est ouvert : la carte est enregistrée à sa place, et le reste du dashboard est
+  gardé (l'autre modification était effacée). Si cette carte a été supprimée, déplacée ou
+  remplacée entre-temps, un message le dit et rien n'est enregistré.
+- **Dashboard modifié avec Home Assistant** (carte ajoutée, déplacée ou supprimée) pendant
+  qu'une carte s'enregistre, ou qu'un template est modifié ou renommé : les deux
+  modifications sont gardées (l'une effaçait l'autre).
+- **Carte rouverte** alors qu'elle s'enregistre encore : la fenêtre montre ses derniers
+  réglages (les anciens revenaient, et Enregistrer les gardait). Un bouton de l'aperçu
+  cliqué pendant ce temps est ignoré.
+- **Ajouter au tableau de bord** depuis la page d'un appareil : ce qui a changé entre-temps
+  dans ce dashboard est gardé.
+- Carte Declutter Plus dans l'en-tête d'une vue : un enregistrement qui échoue est
+  annoncé, même si la vue a été supprimée entre-temps.
+- Ajouter une carte : **Enregistrer** ne fait plus revenir les templates 1.x supprimés,
+  renommés ou déplacés depuis la même fenêtre.
+- Un template modifié en même temps dans un autre onglet, ou par un autre
+  administrateur, garde les deux modifications (la dernière effaçait l'autre). Si
+  elles ne peuvent pas être réunies (même carte, template supprimé…), une question
+  est posée avant d'enregistrer, et la version remplacée va dans la corbeille.
+- Un template créé ailleurs entre-temps sous le même nom n'est plus écrasé sans
+  question (création, renommage, duplication, import d'une section).
+- **Sauvegarde automatique** : après un effacement du stockage, créer un template ne la
+  remplace plus. Les templates perdus sont proposés même si d'autres ont été créés
+  depuis, et vous choisissez de les restaurer ou de les abandonner. Elle n'est
+  réécrite que si un template a changé, et non plus à chaque page ouverte.
+
+### Cartes d'un template
+
+- Plusieurs cartes Declutter Plus dans une pile : les boutons de l'aperçu agissent sur
+  la bonne carte (ils changeaient, ou supprimaient, le template de la première).
+- La **hauteur** choisie dans l'onglet *Mise en page* d'une carte du template est
+  respectée, tout comme les **conditions de visibilité** d'une pile ou d'une grille.
+- Retirer une carte pour n'en garder qu'une conserve la largeur variable, le titre et
+  les conditions de visibilité (ils étaient perdus, et un titre variable pouvait
+  abîmer le template).
+- **Dupliquer** une carte du template garde ses variables (la copie prenait des
+  valeurs fixes).
+- Les cartes **Carte**, **Page web**, **Calendrier** et **Activité** ont la même hauteur
+  dans un template que directement dans une section (elles étaient presque plates).
+- La taille d'un template à une seule carte s'affiche, se change et se réinitialise
+  dans l'onglet *Mise en page* de l'éditeur de sa carte ; copier cette carte garde
+  sa taille.
+- **Importer une section** garde la taille des cartes des anciens dashboards, et
+  indique les cartes Declutter Plus qui n'ont pas été copiées. La touche *Retour* du
+  téléphone ferme aussi sa fenêtre.
+- Carte, ou liste de cartes, donnée par une variable : les boutons de l'aperçu disent
+  quelle variable changer (ils pouvaient abîmer le template).
+- Supprimer dans l'aperçu une carte déjà retirée ailleurs ne propose plus de
+  supprimer tout le template.
+- En mode YAML, copier une carte ou importer une section annonce le résultat.
+
+### Création d'un template
+
+- **Ajouter une carte** puis Annuler, ou passer par l'onglet *Visibilité*, revient à
+  l'écran de création avec le nom et la description (« Template introuvable »
+  s'affichait et la saisie était perdue).
+- Enregistrer pendant l'import d'une section attend la fin de l'import (un template
+  vide était créé).
+- Si l'enregistrement ou l'import échoue, l'écran de création reste ouvert et le
+  message dit pourquoi (l'écran se fermait, ou le message était vide).
+- Ajouter une carte Declutter Plus dans un template en cours de création ne fait plus
+  que ce template se contient lui-même.
+- Deux templates créés dans la même pile sont enregistrés tous les deux.
+- Carte collée : **Modifier**, **Dupliquer** et **Supprimer** fonctionnent dans
+  l'aperçu, et **Enregistrer comme template** relie la carte au nouveau template en
+  gardant ses conditions de visibilité (elle restait sans template).
+- Carte dont le template a disparu : ouvrir **Créer un template** puis revenir en
+  arrière ne la vide plus.
+- **Choisir un template** : le bouton *Enregistrer* de Home Assistant est masqué, comme
+  sur l'écran d'accueil.
+
+### Variables
+
+- Modifier un réglage lié à une variable sans valeur par défaut change seulement cette
+  carte (toutes les cartes changeaient, ou la valeur était perdue). Si la valeur par
+  défaut est un objet, ou cite une autre variable, le réglage reste lié lui aussi.
+- Modifier un réglage lié à une variable qui sert aussi ailleurs dans le template :
+  une question demande s'il faut changer sa valeur partout ou seulement pour ce
+  réglage (le changement s'appliquait partout, ou était perdu, sans message).
+- Si cette carte a sa propre valeur, un message indique que seule la valeur par
+  défaut a changé.
+- Retirer le réglage lié à une variable encore citée dans un texte ne fait plus
+  perdre sa valeur par défaut (le texte affichait `[[variable]]`). De même quand vous
+  saisissez `[[variable]]` à la place de sa valeur.
+- Retirer ou couper une carte : les variables qui partent avec elle sont nommées.
+- Les noms de variables avec un accent, un espace ou un point fonctionnent, comme avec
+  decluttering-card.
+- Une variable utilisée seulement dans `grid_options`, ou dans la valeur par défaut
+  d'une autre, peut être réglée sur chaque carte, et une largeur saisie dans un champ
+  texte est prise en compte.
+- Une variable laissée vide exprès sur une carte le reste quand vous en changez une
+  autre ; vider un champ lui redonne sa valeur par défaut.
+- **Gérer les templates** montre toutes les variables, même celles sans valeur.
+
+### Gérer les templates
+
+- La fenêtre s'ouvre même sans aucun template, pour importer un fichier ou restaurer
+  depuis la corbeille.
+- Les templates dont le nom contient un accent, un espace ou un point (venus de
+  decluttering-card) se modifient, s'exportent et se réimportent.
+- **Renommer**, même plusieurs fois de suite, met aussi à jour les autres cartes de la
+  pile, ou du dashboard pendant l'ajout d'une carte (Enregistrer leur redonnait l'ancien
+  nom).
+- **Renommer** ne change plus les cartes des dashboards qui ont leur propre template du
+  même nom, et refuse un nouveau nom que l'un d'eux utilise déjà.
+- **Renommer** ne modifie plus jamais `decluttering_templates` : si une carte Declutter
+  Plus s'y trouve, un message l'indique.
+- **Renommer** met aussi à jour les templates des autres bibliothèques (`library`) qui
+  contiennent celui-ci. Si un dashboard n'a pas pu être mis à jour, ses cartes le sont
+  quand vous enregistrez l'une d'elles.
+- **Corbeille** : restaurer un par un les templates d'un gros import n'en fait plus
+  disparaître. La version d'avant est aussi gardée quand un template est renommé et
+  modifié en même temps, remplacé par un autre du même nom, ou changé entre-temps dans un
+  autre onglet.
+- **Importer un fichier** sous un nouveau nom : les templates du fichier qui contiennent
+  celui-ci suivent. Si l'import s'arrête en route, le message dit ce qui a été importé.
+- Un double clic sur **Renommer**, **Supprimer** ou **Restaurer** ne compte qu'une fois
+  (la question s'affichait deux fois).
+- **Utilisations** : les autres templates qui contiennent le template sont indiqués
+  (il était annoncé comme inutilisé), et les cartes placées dans les options d'une
+  stratégie de dashboard sont comptées. Celles qui affichent un autre template du même
+  nom (autre bibliothèque, ou propre à leur dashboard) ne le sont plus. Les nombres sont
+  recomptés après chaque modification (ils pouvaient dater de 30 secondes).
+- Chaque template a sa miniature (il n'y en avait plus après le 24e).
+- Un template sans carte (écrit à la main) est listé et peut être supprimé ; sa carte dit
+  pourquoi rien ne s'affiche.
+- La saisie n'est plus interrompue quand le comptage des utilisations se termine ou
+  qu'un template change ailleurs.
+
+### Templates 1.x et decluttering-card
+
+- Un template 1.x modifié depuis son propre dashboard de stockage y reste (il
+  disparaissait). De même s'il est utilisé ailleurs avec l'option `library`, y compris
+  quand il est importé ou restauré.
+- Un template 1.x supprimé est restauré dans le dashboard où il était.
+- Un template 1.x modifié, déplacé ou renommé reste affiché par toutes les cartes de son
+  dashboard, même celles qui nomment une autre bibliothèque.
+- **Supprimer** un template 1.x ne supprime plus celui du même nom dans le stockage
+  système.
+- **Déplacer vers le nouveau stockage** : le résultat est annoncé, un déplacement
+  interrompu peut être terminé, et les cartes du dashboard d'origine trouvent toujours
+  leurs templates.
+- **Restaurer** ou **Importer un fichier** quand un template 1.x du même nom est
+  encore stocké dans ce dashboard : la version restaurée ou importée est bien
+  utilisée (l'ancienne restait affichée), et l'ancienne va dans la corbeille. Si le
+  stockage système en a un autre, différent, une question est posée avant de le remplacer.
+  Si celui de ce dashboard doit y rester, le template restauré l'est pour les autres
+  dashboards, et un message le dit.
+- Créer un template pendant que l'ancien stockage est illisible ne masque plus les
+  templates 1.x.
+- Un template decluttering-card copié par **Déplacer** ou par une modification n'est plus
+  reproposé, **Plus tard** ne le repropose qu'à la prochaine ouverture, et la proposition
+  reste affichée si la copie échoue.
+- Templates decluttering-card différents mais du même nom sur plusieurs dashboards : ils
+  sont tous copiés, et une question est posée avant qu'une modification, un import ou une
+  restauration ne change ce qu'affichent les cartes d'un autre dashboard. De même quand un
+  template enregistré dans une bibliothèque 1.x (`library`) prendrait la place d'un autre
+  sur son dashboard. Un nom choisi automatiquement évite ceux qui sont déjà pris ainsi.
+- Proposition de copie acceptée depuis une carte qui a l'option `library` : les templates
+  vont dans la bibliothèque principale, où les autres cartes les trouvent.
+- Avec **Ne plus demander**, l'éditeur ne lit plus tous les dashboards à chaque
+  ouverture.
+
+### Bubble Card et card-mod
+
+- Template modifié ou renommé depuis une carte d'une **pop-up Bubble Card** : toutes les
+  cartes de la pop-up suivent quand vous l'enregistrez (elles affichaient « Template
+  introuvable », ou l'ancien template revenait).
+- **Annuler** pendant que la carte d'une pop-up s'enregistre ne ferme plus la pop-up, dont
+  les autres changements étaient perdus.
+- Une carte Declutter Plus garde son style **card-mod** quand vous modifiez son template
+  depuis l'aperçu.
+
+### Affichage
+
+- Un template dont les variables se citent en chaîne, ou elles-mêmes, ne bloque plus la
+  page : si le contenu est trop gros, un message le dit.
+- Une carte personnalisée lente à se charger reçoit sa taille, et la section suit quand
+  un template est redimensionné ailleurs.
+- Un élément `picture-elements` a la bonne position dès le premier affichage.
+- Dashboard en mode édition : une carte seule dans son template et masquée par ses
+  conditions de visibilité est remplacée par « +1 autre(s) carte(s) masquée(s) »,
+  comme dans une grille (elle restait affichée).
+- *Ajouter une carte* › entité : un template n'est suggéré que si son sélecteur
+  accepte l'entité (classe, intégration, liste).
+- L'éditeur suit un changement de l'option `library` fait dans le code de la carte, et une
+  bibliothèque nommée `trash` n'efface plus la corbeille.
+- Fichier déclaré deux fois dans les ressources : une seule entrée dans *Ajouter une
+  carte*, et un avertissement dans la console du navigateur.
+
 ## 2.0.5 — 25 décembre 2026
 
 ### Home Assistant 2026.11 et plus récent

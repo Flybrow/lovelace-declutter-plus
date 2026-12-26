@@ -1,0 +1,290 @@
+{
+  "reference": "v2.0.5",
+  "groups": {
+    "add imbriquée | autres_donnees": {
+      "count": 2,
+      "digest": "4e3a55608c16",
+      "reason": "un template decluttering-card copié par une modification est retenu, pour ne plus être proposé"
+    },
+    "add | affichage": {
+      "count": 2,
+      "digest": "550933dd5355",
+      "reason": "la taille d'un template à une carte va à sa première carte quand une deuxième est ajoutée"
+    },
+    "add | autres_donnees": {
+      "count": 2,
+      "digest": "429758024b14",
+      "reason": "un template decluttering-card copié par une modification est retenu, pour ne plus être proposé"
+    },
+    "add | templates | grid_options": {
+      "count": 3,
+      "digest": "4cc8732f66a7",
+      "reason": "la taille d'un template à une carte va à sa première carte quand une deuxième est ajoutée"
+    },
+    "affichage | edition": {
+      "count": 19,
+      "digest": "954b9c49d47d",
+      "reason": "mode édition du dashboard : une carte masquée par visibility reste masquée, avec une mention"
+    },
+    "deleteRestore | dashboards": {
+      "count": 3,
+      "digest": "04dba860710f",
+      "reason": "un template 1.x supprimé est restauré dans le dashboard où il était"
+    },
+    "deleteRestore | questions": {
+      "count": 55,
+      "digest": "4cf953601ffe",
+      "reason": "la question cite aussi les templates qui contiennent celui-ci ; plus de question « remplacer » quand seul un original decluttering-card porte ce nom"
+    },
+    "deleteRestore | templates | template": {
+      "count": 3,
+      "digest": "1f199d1eb046",
+      "reason": "un template 1.x supprimé est restauré dans le dashboard où il était"
+    },
+    "describe | autres_donnees": {
+      "count": 5,
+      "digest": "dc118c024cb0",
+      "reason": "un template decluttering-card copié par une modification est retenu, pour ne plus être proposé"
+    },
+    "duplicate | affichage": {
+      "count": 17,
+      "digest": "b37c4d876fbb",
+      "reason": "dupliquer une carte garde ses variables, donc la valeur de cette carte"
+    },
+    "duplicate | autres_donnees": {
+      "count": 7,
+      "digest": "975880021ab8",
+      "reason": "un template decluttering-card copié par une modification est retenu, pour ne plus être proposé"
+    },
+    "duplicate | templates | card": {
+      "count": 18,
+      "digest": "f0267328a80f",
+      "reason": "dupliquer une carte garde ses variables"
+    },
+    "duplicate | templates | grid_options": {
+      "count": 3,
+      "digest": "71fe7cb95225",
+      "reason": "la taille d'un template à une carte va à sa première carte quand une deuxième est ajoutée"
+    },
+    "edit option | autres_donnees": {
+      "count": 4,
+      "digest": "fe40650a347b",
+      "reason": "un template decluttering-card copié par une modification est retenu, pour ne plus être proposé"
+    },
+    "edit set imbriquée | affichage": {
+      "count": 3,
+      "digest": "e8fcb9fc2a0d",
+      "reason": "variable utilisée ailleurs : question avant de changer sa valeur partout, ici « seulement ce réglage »"
+    },
+    "edit set imbriquée | autres_donnees": {
+      "count": 1,
+      "digest": "19563870bf3d",
+      "reason": "un template decluttering-card copié par une modification est retenu, pour ne plus être proposé"
+    },
+    "edit set imbriquée | carte | variables": {
+      "count": 1,
+      "digest": "ef770fb6e264",
+      "reason": "variable sans défaut : c'est la valeur de cette carte qui change"
+    },
+    "edit set imbriquée | questions": {
+      "count": 4,
+      "digest": "5082006cab53",
+      "reason": "variable utilisée ailleurs : question avant de changer sa valeur partout, ici « seulement ce réglage »"
+    },
+    "edit set imbriquée | templates | card": {
+      "count": 1,
+      "digest": "141e0b69f3fb",
+      "reason": "variable utilisée ailleurs : question avant de changer sa valeur partout, ici « seulement ce réglage »"
+    },
+    "edit set imbriquée | templates | default": {
+      "count": 1,
+      "digest": "eafd8bcc2fea",
+      "reason": "variable utilisée ailleurs : question avant de changer sa valeur partout, ici « seulement ce réglage »"
+    },
+    "edit set imbriquée | templates | fields": {
+      "count": 1,
+      "digest": "4adbc22d06a5",
+      "reason": "variable utilisée ailleurs : question avant de changer sa valeur partout, ici « seulement ce réglage »"
+    },
+    "edit set | affichage": {
+      "count": 5,
+      "digest": "9994bb6dac6a",
+      "reason": "variable utilisée ailleurs, réponse « seulement ce réglage »"
+    },
+    "edit set | autres_donnees": {
+      "count": 8,
+      "digest": "9bb7271ca93e",
+      "reason": "un template decluttering-card copié par une modification est retenu, pour ne plus être proposé"
+    },
+    "edit set | carte | variables": {
+      "count": 5,
+      "digest": "11d8b7e72567",
+      "reason": "variable sans défaut : c'est la valeur de cette carte qui change"
+    },
+    "edit set | messages": {
+      "count": 3,
+      "digest": "98ead8dc494f",
+      "reason": "un message dit que cette carte garde sa propre valeur, ou quelle variable est partie avec sa carte"
+    },
+    "edit set | questions": {
+      "count": 7,
+      "digest": "c9273717b73c",
+      "reason": "variable utilisée ailleurs : question avant de changer sa valeur partout"
+    },
+    "edit set | templates | card": {
+      "count": 3,
+      "digest": "21b9f6a65272",
+      "reason": "variable utilisée ailleurs, réponse « seulement ce réglage »"
+    },
+    "edit set | templates | default": {
+      "count": 2,
+      "digest": "a09a910219a2",
+      "reason": "variable utilisée ailleurs, réponse « seulement ce réglage » : le défaut reste"
+    },
+    "edit size | autres_donnees": {
+      "count": 4,
+      "digest": "41fc4b389aa2",
+      "reason": "un template decluttering-card copié par une modification est retenu, pour ne plus être proposé"
+    },
+    "edit size | messages": {
+      "count": 1,
+      "digest": "e61e720c7e81",
+      "reason": "un message nomme la variable retirée avec son réglage"
+    },
+    "edit unset | autres_donnees": {
+      "count": 1,
+      "digest": "4b2dcb8f55cc",
+      "reason": "un template decluttering-card copié par une modification est retenu, pour ne plus être proposé"
+    },
+    "editNested set imbriquée | autres_donnees": {
+      "count": 1,
+      "digest": "074ddb186fe2",
+      "reason": "un template decluttering-card copié par une modification est retenu, pour ne plus être proposé"
+    },
+    "makeVariable | autres_donnees": {
+      "count": 6,
+      "digest": "6a4a19133efa",
+      "reason": "un template decluttering-card copié par une modification est retenu, pour ne plus être proposé"
+    },
+    "makeVariable | templates | default": {
+      "count": 1,
+      "digest": "afc1740482cc",
+      "reason": "un réglage déjà écrit [[x]] n'est plus proposé"
+    },
+    "move | autres_donnees": {
+      "count": 5,
+      "digest": "811011881bef",
+      "reason": "un template decluttering-card copié par une modification est retenu, pour ne plus être proposé"
+    },
+    "parcours | suite différente": {
+      "count": 1,
+      "digest": "7fffa3c9b0c6",
+      "reason": "une variable dont le défaut en cite une autre est listée, et peut être retirée"
+    },
+    "paste | affichage": {
+      "count": 9,
+      "digest": "5a0ea9716299",
+      "reason": "la taille d'un template à une carte va à sa première carte quand une deuxième est ajoutée"
+    },
+    "paste | autres_donnees": {
+      "count": 4,
+      "digest": "913cf7f7580e",
+      "reason": "un template decluttering-card copié par une modification est retenu, pour ne plus être proposé"
+    },
+    "paste | templates | grid_options": {
+      "count": 10,
+      "digest": "8068d93a84f4",
+      "reason": "la taille d'un template à une carte va à sa première carte quand une deuxième est ajoutée"
+    },
+    "remove | autres_donnees": {
+      "count": 1,
+      "digest": "a4178df24aa2",
+      "reason": "un template decluttering-card copié par une modification est retenu, pour ne plus être proposé"
+    },
+    "remove | messages": {
+      "count": 4,
+      "digest": "ecdd41a1825a",
+      "reason": "un message nomme les variables retirées avec la carte"
+    },
+    "remove | questions": {
+      "count": 38,
+      "digest": "4a82f71531c8",
+      "reason": "la question cite aussi les templates qui contiennent celui-ci, et ne compte que les cartes qui affichent ce template"
+    },
+    "remove | templates | default": {
+      "count": 1,
+      "digest": "301162d7d319",
+      "reason": "la valeur par défaut et le champ d'une variable restent tant qu'elle est citée, et partent avec sa dernière utilisation"
+    },
+    "remove | templates | fields": {
+      "count": 1,
+      "digest": "d1a913f241ff",
+      "reason": "la valeur par défaut et le champ d'une variable restent tant qu'elle est citée, et partent avec sa dernière utilisation"
+    },
+    "removeVariable | affichage": {
+      "count": 3,
+      "digest": "d6b5827d570d",
+      "reason": "la valeur par défaut et le champ d'une variable restent tant qu'elle est citée, et partent avec sa dernière utilisation"
+    },
+    "removeVariable | autres_donnees": {
+      "count": 1,
+      "digest": "f0291c4d0970",
+      "reason": "un template decluttering-card copié par une modification est retenu, pour ne plus être proposé"
+    },
+    "removeVariable | templates | default": {
+      "count": 3,
+      "digest": "950462b97787",
+      "reason": "la valeur par défaut et le champ d'une variable restent tant qu'elle est citée, et partent avec sa dernière utilisation"
+    },
+    "removeVariable | templates | fields": {
+      "count": 1,
+      "digest": "5e15b3844bb1",
+      "reason": "la valeur par défaut et le champ d'une variable restent tant qu'elle est citée, et partent avec sa dernière utilisation"
+    },
+    "rename | affichage": {
+      "count": 7,
+      "digest": "197d249c289a",
+      "reason": "les templates qui contiennent un template 1.x renommé suivent"
+    },
+    "rename | autres_donnees": {
+      "count": 13,
+      "digest": "46338f60130c",
+      "reason": "un template qui ne fait que suivre un renommage ne va plus dans la corbeille ; un template decluttering-card copié par une modification est retenu, pour ne plus être proposé"
+    },
+    "rename | corbeille | liste": {
+      "count": 50,
+      "digest": "be89b8c2cd1f",
+      "reason": "un template qui ne fait que suivre un renommage ne va plus dans la corbeille"
+    },
+    "rename | dashboards": {
+      "count": 13,
+      "digest": "318781cb35c8",
+      "reason": "renommer le template propre à un dashboard ne change plus les cartes des autres dashboards"
+    },
+    "rename | messages": {
+      "count": 13,
+      "digest": "4b0f368e33ba",
+      "reason": "renommer le template propre à un dashboard ne change plus les cartes des autres dashboards"
+    },
+    "rename | questions": {
+      "count": 63,
+      "digest": "339237800cf9",
+      "reason": "la question cite aussi les templates qui contiennent celui-ci, et ne compte que les cartes qui affichent ce template"
+    },
+    "rename | templates | card": {
+      "count": 7,
+      "digest": "16b8d501fde3",
+      "reason": "les templates qui contiennent un template 1.x renommé suivent"
+    },
+    "saveReopen | affichage": {
+      "count": 1,
+      "digest": "9d21b7d778c1",
+      "reason": "Enregistrer ne fait plus revenir les templates 1.x déplacés, supprimés ou renommés depuis la même boîte"
+    },
+    "saveReopen | dashboards": {
+      "count": 2,
+      "digest": "3b8d84290bab",
+      "reason": "Enregistrer ne fait plus revenir les templates 1.x déplacés, supprimés ou renommés depuis la même boîte"
+    }
+  }
+}

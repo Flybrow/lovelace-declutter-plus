@@ -6,9 +6,9 @@
 (function () {
   "use strict";
 
-  const VERSION = "2.0.5";
+  const VERSION = "2.0.6";
   // repère de build, changé à chaque publication d'une même version (cache navigateur)
-  const BUILD = "2026-12-25.1";
+  const BUILD = "2026-12-26.1";
   const CARD_TAG = "declutter-plus-card";
   const PASTE_TAG = "declutter-plus-paste-card";
   const ELEMENT_TAG = "declutter-plus-element";
@@ -24,6 +24,7 @@
   const PREFS_KEY = "declutter_plus_prefs";
   const DECL_COPIED_KEY = "declutter_plus_decluttering_copied";
   const DECLUTTERING_SUFFIX = "_decluttering";
+  const COPIES_KEPT = 20; // originaux copiés dont on se souvient, par nom
   const SCAN_TTL_MS = 300000;
   const USAGE_TTL_MS = 30000;
   const TRASH_KEY = "declutter_plus_trash";
@@ -38,14 +39,16 @@
   const SCOPE_LEGACY = "legacy";
   const SCOPE_SHARED = "shared";
   const KINDS = ["card", "element", "row"];
-  const VAR_RE = /\[\[([A-Za-z0-9_-]+)\]\]/g;
-  const EXACT_VAR_RE = /^\[\[([A-Za-z0-9_-]+)\]\]$/;
+  // variable : tout nom sans crochet, comme decluttering-card (accents, espaces, points)
+  const VAR_RE = /\[\[([^[\]]+)\]\]/g;
+  const EXACT_VAR_RE = /^\[\[([^[\]]+)\]\]$/;
+  const PLAIN_VAR_RE = /^[\p{L}\p{N}_.-]+$/u;
   const NAME_RE = /^[A-Za-z0-9_-]+$/;
   const ENTITY_RE = /^[a-z0-9_]+\.[a-z0-9_]+$/;
   const CLIPBOARD_KEY = "dashboardCardClipboard";
-  const TEMPLATE_TYPES = ["custom:declutter-plus-card", "custom:declutter-plus-element", "custom:declutter-plus-row"];
+  const TEMPLATE_TYPES = [CARD_TAG, PASTE_TAG, ELEMENT_TAG, ROW_TAG].map((tag) => "custom:" + tag);
   const MAX_VAR_PASSES = 10;
-  const PREVIEW_LIMIT = 24;
+  const VALUES_MAX_CHARS = 10000000; // texte ajouté à un template par ses variables
   const THUMB_CACHE_MAX = 60;
   const PREVIEW_REFRESH_MS = 60000;
   const DOM_GUARD = 20000;
@@ -59,6 +62,10 @@
   const CHAIN_KEY = "__declutter_plus_chain";
   const SAVE_HIDE_ID = "declutter-plus-hide-save";
   const NOTICE_DELAY_MS = 1200;
+  const ERR_CONNECTION_LOST = 3; // code de la bibliothèque WebSocket de HA
+  const RECONNECT_MS = 15000;
+  const WRITES_KEPT = 20; // numéros des dernières écritures, gardés avec les templates
+  const SAVE_ATTEMPTS = 5;
   const FALLBACK_LANG = "en";
 
   const STRINGS = {
@@ -68,17 +75,20 @@
       pasteName: "Declutter Plus: paste copied card",
       pasteDescription: "Turn the card you copied (card menu > Copy) into a reusable template.",
       templateNotFound: "Template not found: {name}",
+      templateUnreadable: "Unreadable template (it contains no card): {name}",
       templatesUnavailable: "Declutter Plus templates cannot be read for now: {message}",
       templateLoop: "Template \"{name}\" contains itself: remove this card from the template.",
+      tooLarge: "Template \"{name}\" cannot be shown: its variables refer to one another and produce too much content.",
       kindMismatch: "Template \"{name}\" is a {kind} template.",
       addCard: "Add card",
       saveAsTemplate: "Save as template",
       importSection: "Import a section",
       importTitle: "Import the cards of a section",
-      importHelp: "The cards are copied into the template; the original section is not changed.",
-      importEmpty: "No section with cards on this dashboard.",
+      importHelp: "The cards are copied into the template; the original section is not changed. Its Declutter Plus cards are not copied.",
+      importEmpty: "No section with cards to copy on this dashboard.",
       importCount: "{count} card(s)",
       imported: "{count} card(s) imported.",
+      importedSkipped: "{count} Declutter Plus card(s) of the section not copied.",
       homeTitle: "Declutter Plus",
       homeIntro: "A template groups one or more cards that you build once and reuse on as many pages as you want. Edit it from any card that uses it: they all follow.",
       homePoint1: "Fill a template from the preview: pick a card, paste a copied card, or import a whole section with its containers.",
@@ -109,10 +119,12 @@
       manageTitle: "Manage templates",
       manageHelp: "Changes apply to every Declutter Plus card using the template.",
       cardsInTemplate: "{count} card(s)",
+      unreadable: "unreadable: it contains no card",
       usedBy: "used by {count} card(s)",
       usageLoading: "counting uses…",
       usageFailed: "uses unknown",
       usagePartial: "{count} dashboard(s) could not be read.",
+      usedInTemplates: "in {count} other template(s)",
       edit: "Edit",
       remove: "Delete",
       useInCard: "Use in this card",
@@ -121,28 +133,39 @@
       noVariablesCard: "This template has no variables. Add some from \"Manage templates\".",
       changeTemplate: "Change template",
       confirmRename: "Rename template \"{old}\" to \"{name}\"? {usage}\nThe Declutter Plus cards using it are updated to the new name on every dashboard.",
+      renameTaken: "Nothing was changed. These dashboards already have their own template named \"{name}\" (older storage), which their cards would show instead of this one: {dashboards}. Choose another name.",
+      renameUnsure: "Connection lost while renaming. Click Save again to finish: until then, cards may show \"Template not found\".",
       legacyFound: "{count} shared template(s) are still in the old storage dashboard (Declutter Plus 1.x). They keep working there.",
       legacyCopyHelp: "You can move them to Home Assistant's system data, the new storage: usable on every dashboard, updated live, included in backups. Once the copy is checked, the old storage dashboard is deleted.",
       legacyCopy: "Move to the new storage",
       moveToSystem: "Move to the system storage",
       localTemplateHelp: "This template is still stored in this dashboard (older storage). Move it to the system storage to use it on every dashboard; it will be removed from this dashboard. Editing it moves it too.",
       legacyTemplateHelp: "This template comes from decluttering-card. Moving it copies it to the system storage; the decluttering-card original is not changed.",
-      legacyNotDeleted: "Templates copied to the new storage: {count}. Nothing was removed from the dashboard \"{path}\": the copy could not be checked or the dashboard could not be changed (YAML mode?). Its 1.x templates are kept under the declutter_plus_templates key; delete the dashboard only if it is the old Declutter Plus storage dashboard.",
+      legacyNotDeleted: "Templates copied to the new storage: {count}. Nothing was removed from the dashboard \"{path}\": the copy could not be checked, its templates were changed meanwhile, or the dashboard could not be changed (YAML mode?). Its 1.x templates are kept under the declutter_plus_templates key; delete the dashboard only if it is the old Declutter Plus storage dashboard.",
       legacyCopied: "Templates moved to the new storage: {count}. The copy was checked and the old storage dashboard has been deleted.",
       legacyCleaned: "Templates moved to the new storage: {count}. The copy was checked and the templates were removed from the dashboard \"{path}\"; its views were kept.",
       legacyAlready: "These templates have already been moved, from another tab or by another administrator. Nothing was changed.",
+      legacyGone: "The old storage dashboard no longer exists or no longer contains templates. Nothing was changed.",
+      legacyLeft: "{count} template(s) are still in the dashboard \"{path}\": they were copied to the new storage, but the move was interrupted.",
+      legacyFinish: "Finish the move",
+      notMoved: "Nothing was moved: other cards use this template with the option \"library: {path}\". To move all the templates of this dashboard at once, open one of those cards, then Manage templates.",
+      notMovedUnread: "Nothing was moved: some dashboards could not be read, and their cards may use this template with the option \"library: {path}\". Try again later.",
       declFound: "{count} decluttering-card template(s) found in {dashboards} dashboard(s). Copy them into Declutter Plus?",
       declHelp: "They are copied to Declutter Plus templates (system storage). The original decluttering-card templates and cards are not changed and keep working; delete them yourself if you wish.",
       declCopy: "Copy into Declutter Plus",
       declLater: "Later",
       declNever: "Don't ask again",
+      neverFailed: "\"Don't ask again\" could not be saved: {message}",
       declCopied: "{count} decluttering-card template(s) copied into Declutter Plus. Your decluttering-card cards still use decluttering-card: to use a copy, add a Declutter Plus card and choose the template.",
       declNotDeleted: "This card cannot be deleted from here: it is the only card of a decluttering-card template, which Declutter Plus never changes. Delete the template from the dashboard code (decluttering_templates).",
       hiddenCards: "+{count} hidden card(s)",
       hiddenCardsHint: "Hidden outside edit mode (closed pop-ups, visibility conditions).",
       popupNoHash: "Pop-up without hash",
       backupFound: "No shared template found, but a backup of {count} template(s) from {date} exists.",
+      backupLost: "{count} template(s) of your backup are no longer in the storage: {names}.",
       backupRestore: "Restore templates",
+      backupDiscard: "Discard them",
+      confirmBackupDiscard: "Discard {count} template(s) of your backup? They can no longer be restored: {names}.",
       restored: "{count} template(s) restored.",
       confirmDeleteLocal: "This dashboard stores {count} Declutter Plus template(s). Deleting it removes them.\n\nDelete it anyway?",
       deleteCancelled: "Deletion cancelled.",
@@ -158,22 +181,34 @@
       fieldName: "Template name",
       fieldDescription: "Description",
       storageShared: "Stored in Home Assistant's system data: usable on every dashboard and included in Home Assistant backups.",
-      noVariables: "This template has no variables.",
       defaultValue: "Default: {value}",
       templateVars: "Variable settings of the template",
       templateVarsHelp: "These card settings can be changed on each Declutter Plus card.",
       addVariable: "Make a setting variable…",
       removeVar: "Remove variable {name}",
       nonCardHelp: "This {kind} template is edited in YAML (code editor of this card).",
+      cardIsVariable: "This whole card is the value of the variable \"{name}\": change that value instead.",
       confirmDelete: "Delete the Declutter Plus template \"{name}\"?\n\nIt is stored {where} and may be used by other Declutter Plus cards. {usage}\nThose cards will show \"Template not found\" once it is deleted.\n\nIt can be restored from the trash (Manage templates).",
       confirmRemoveCard: "Remove this card from the Declutter Plus template \"{name}\"?\n\nThe template is stored {where}: the change applies to every Declutter Plus card using it. {usage}",
       whereShared: "in the system storage (all dashboards)",
       whereLocal: "in this dashboard (old storage)",
       usageCount: "It is currently used by {cards} card(s) on {dashboards} dashboard(s).",
+      usageTemplates: "It is also contained in {count} other template(s): {names}.",
       usageUnknown: "Its use on other dashboards could not be checked.",
-      confirmOverwrite: "Template \"{name}\" already exists there. Overwrite?",
+      confirmOverwrite: "Another template named \"{name}\" already exists. Replace it?",
+      confirmDeleteOwn: "Delete the Declutter Plus template \"{name}\" stored in this dashboard (old storage)?\n\n{usage}\nThe system storage also has a template named \"{name}\": those cards will show it instead.\n\nThe deleted template can be restored from the trash (Manage templates).",
+      goesToTrash: "The replaced template goes to the trash.",
+      confirmShadow: "Cards show a different template with the same name ({names}) on these dashboards: {dashboards}. They will now show this one.\n\nContinue?",
+      confirmConflict: "Template \"{name}\" was changed or deleted elsewhere (another tab or another administrator) since you opened it, and the two changes cannot be combined.\n\nOK: keep your version; the other one goes to the trash.\nCancel: save nothing.",
+      confirmSharedVar: "Variable \"{name}\" is also used by other settings of this template.\n\nOK: change its value everywhere.\nCancel: change only this setting, which is then no longer linked to the variable.",
       saved: "Template saved.",
+      notSaved: "Nothing was saved.",
+      saveUnsure: "Connection lost while saving: the change may or may not have been saved. Check before trying again.",
+      cardGone: "This card or its section is no longer in the dashboard: it was deleted, moved or replaced in the meantime. Nothing was saved.",
+      templateNeeded: "Choose or create a template first.",
+      ownValueKept: "Default value changed for: {names}. This card keeps its own value, set under Variables.",
       varsRemoved: "Variable(s) removed along with their setting: {names}.",
+      varsLeaving: "Variable(s) used only by this card, removed with it: {names}.",
       notLinked: "Template \"{name}\" saved, but this card could not be linked to it: set \"template: {name}\" in its code.",
       deleted: "Template deleted.",
       copied: "Card copied.",
@@ -193,20 +228,25 @@
       importDone: "{count} template(s) imported.",
       importSkipped: "{count} invalid entry(ies) ignored.",
       importNone: "No Declutter Plus or decluttering-card template found in this file.",
+      importPartly: "Import incomplete: {count} template(s) imported, but not those kept in this dashboard, which could not be saved: {names} ({message}).",
       importConflict: "{count} template(s) already exist with a different content: {names}.\n\nOK: replace them (the current versions go to the trash).\nCancel: import them under a new name.",
       usedIn: "Used in",
       usedNowhere: "Not used on any dashboard.",
+      placeTemplate: "Template \"{name}\"",
       defaultDashboard: "Overview",
       renamedCards: "Template renamed: {cards} card(s) updated on {dashboards} dashboard(s).",
       renameFailed: "{failed} dashboard(s) could not be read or updated (connection lost, YAML mode?): {names}. Their cards using this template show \"Template not found\": correct the name in these cards, or give the template its old name back.",
       trashTitle: "Trash",
       trashHelp: "Deleted templates and versions replaced by a change (the version before each editing session), an import or a restore can be restored. The last {max} operations are kept, shared by all administrators.",
       trashLibrary: "library {name}",
+      trashDashboard: "dashboard {name}",
       trashEmpty: "The trash is empty.",
       trashDeleted: "deleted",
       trashModified: "previous version",
       restore: "Restore",
       restoredOne: "Template \"{name}\" restored.",
+      restoredIn: "Template \"{name}\" restored on the \"{dashboard}\" dashboard, where it was deleted.",
+      restoredBeside: "Template \"{name}\" restored for the other dashboards. This one keeps its own template of that name.",
       confirmRestore: "A template named \"{name}\" exists. Replace it with this version?\n\nThe current version goes to the trash.",
       trashClear: "Empty the trash",
       confirmTrashClear: "Empty the trash? Its templates can no longer be restored.",
@@ -218,17 +258,20 @@
       pasteName: "Declutter Plus : coller la carte copiée",
       pasteDescription: "Transforme la carte copiée (menu de la carte > Copier) en template réutilisable.",
       templateNotFound: "Template introuvable : {name}",
+      templateUnreadable: "Template illisible (il ne contient aucune carte) : {name}",
       templatesUnavailable: "Les templates Declutter Plus sont illisibles pour l'instant : {message}",
       templateLoop: "Le template « {name} » se contient lui-même : retirez cette carte du template.",
+      tooLarge: "Le template « {name} » ne peut pas être affiché : ses variables se citent entre elles et produisent trop de contenu.",
       kindMismatch: "Le template « {name} » est de type {kind}.",
       addCard: "Ajouter une carte",
       saveAsTemplate: "Enregistrer comme template",
       importSection: "Importer une section",
       importTitle: "Importer les cartes d'une section",
-      importHelp: "Les cartes sont copiées dans le template ; la section d'origine n'est pas modifiée.",
-      importEmpty: "Aucune section avec des cartes sur ce dashboard.",
+      importHelp: "Les cartes sont copiées dans le template ; la section d'origine n'est pas modifiée. Ses cartes Declutter Plus ne sont pas copiées.",
+      importEmpty: "Aucune section avec des cartes à copier sur ce dashboard.",
       importCount: "{count} carte(s)",
       imported: "{count} carte(s) importée(s).",
+      importedSkipped: "{count} carte(s) Declutter Plus de la section non copiée(s).",
       homeTitle: "Declutter Plus",
       homeIntro: "Un template regroupe une ou plusieurs cartes, créées une fois et réutilisées sur autant de pages que vous voulez. Modifiez-le depuis n'importe quelle carte qui l'utilise : toutes suivent.",
       homePoint1: "Remplissez un template depuis l'aperçu : choisissez une carte, collez une carte copiée ou importez une section entière avec ses conteneurs.",
@@ -259,10 +302,12 @@
       manageTitle: "Gérer les templates",
       manageHelp: "Les modifications s'appliquent à toutes les cartes Declutter Plus qui utilisent le template.",
       cardsInTemplate: "{count} carte(s)",
+      unreadable: "illisible : il ne contient aucune carte",
       usedBy: "utilisé par {count} carte(s)",
       usageLoading: "comptage des utilisations…",
       usageFailed: "utilisations inconnues",
       usagePartial: "{count} dashboard(s) n'ont pas pu être lus.",
+      usedInTemplates: "dans {count} autre(s) template(s)",
       edit: "Modifier",
       remove: "Supprimer",
       useInCard: "Utiliser dans cette carte",
@@ -271,28 +316,39 @@
       noVariablesCard: "Ce template n'a pas de variable. Ajoutez-en depuis « Gérer les templates ».",
       changeTemplate: "Changer de template",
       confirmRename: "Renommer le template « {old} » en « {name} » ? {usage}\nLes cartes Declutter Plus qui l'utilisent passent au nouveau nom sur tous les dashboards.",
+      renameTaken: "Rien n'a été modifié. Ces dashboards ont déjà leur propre template « {name} » (ancien stockage), que leurs cartes afficheraient à la place de celui-ci : {dashboards}. Choisissez un autre nom.",
+      renameUnsure: "Connexion coupée pendant le renommage. Cliquez de nouveau sur Enregistrer pour le terminer : d'ici là, des cartes peuvent afficher « Template introuvable ».",
       legacyFound: "{count} template(s) partagé(s) sont encore dans l'ancien dashboard de stockage (Declutter Plus 1.x). Ils continuent d'y fonctionner.",
       legacyCopyHelp: "Vous pouvez les déplacer dans les données système de Home Assistant, le nouveau stockage : utilisables sur tous les dashboards, mis à jour en direct, inclus dans les sauvegardes. Une fois la copie vérifiée, l'ancien dashboard de stockage est supprimé.",
       legacyCopy: "Déplacer vers le nouveau stockage",
       moveToSystem: "Déplacer vers le stockage système",
       localTemplateHelp: "Ce template est encore stocké dans ce dashboard (ancien stockage). Déplacez-le vers le stockage système pour l'utiliser sur tous les dashboards ; il sera retiré de ce dashboard. Le modifier le déplace aussi.",
       legacyTemplateHelp: "Ce template vient de decluttering-card. Le déplacer le copie dans le stockage système ; l'original decluttering-card n'est pas modifié.",
-      legacyNotDeleted: "Templates copiés dans le nouveau stockage : {count}. Rien n'a été retiré du dashboard « {path} » : la copie n'a pas pu être vérifiée ou le dashboard n'a pas pu être modifié (mode YAML ?). Ses templates 1.x restent sous la clé declutter_plus_templates ; ne supprimez ce dashboard que s'il s'agit de l'ancien dashboard de stockage de Declutter Plus.",
+      legacyNotDeleted: "Templates copiés dans le nouveau stockage : {count}. Rien n'a été retiré du dashboard « {path} » : la copie n'a pas pu être vérifiée, ses templates ont changé entre-temps, ou le dashboard n'a pas pu être modifié (mode YAML ?). Ses templates 1.x restent sous la clé declutter_plus_templates ; ne supprimez ce dashboard que s'il s'agit de l'ancien dashboard de stockage de Declutter Plus.",
       legacyCopied: "Templates déplacés dans le nouveau stockage : {count}. La copie a été vérifiée et l'ancien dashboard de stockage a été supprimé.",
       legacyCleaned: "Templates déplacés dans le nouveau stockage : {count}. La copie a été vérifiée et les templates ont été retirés du dashboard « {path} » ; ses vues sont conservées.",
       legacyAlready: "Ces templates ont déjà été déplacés, depuis un autre onglet ou par un autre administrateur. Rien n'a été modifié.",
+      legacyGone: "L'ancien dashboard de stockage n'existe plus, ou ne contient plus de templates. Rien n'a été modifié.",
+      legacyLeft: "{count} template(s) sont encore dans le dashboard « {path} » : ils ont été copiés dans le nouveau stockage, mais le déplacement a été interrompu.",
+      legacyFinish: "Terminer le déplacement",
+      notMoved: "Rien n'a été déplacé : d'autres cartes utilisent ce template avec l'option « library: {path} ». Pour déplacer en une fois tous les templates de ce dashboard, ouvrez une de ces cartes, puis Gérer les templates.",
+      notMovedUnread: "Rien n'a été déplacé : des dashboards n'ont pas pu être lus, et leurs cartes utilisent peut-être ce template avec l'option « library: {path} ». Réessayez plus tard.",
       declFound: "{count} template(s) decluttering-card trouvé(s) dans {dashboards} dashboard(s). Les copier dans Declutter Plus ?",
       declHelp: "Ils sont copiés dans les templates de Declutter Plus (stockage système). Les templates et cartes decluttering-card d'origine ne sont pas modifiés et continuent de fonctionner ; supprimez-les vous-même si vous le souhaitez.",
       declCopy: "Copier dans Declutter Plus",
       declLater: "Plus tard",
       declNever: "Ne plus demander",
+      neverFailed: "« Ne plus demander » n'a pas pu être enregistré : {message}",
       declCopied: "{count} template(s) decluttering-card copié(s) dans Declutter Plus. Vos cartes decluttering-card utilisent toujours decluttering-card : pour utiliser une copie, ajoutez une carte Declutter Plus et choisissez le template.",
       declNotDeleted: "Cette carte ne peut pas être supprimée d'ici : c'est la seule d'un template decluttering-card, que Declutter Plus ne modifie jamais. Supprimez le template dans le code du dashboard (decluttering_templates).",
       hiddenCards: "+{count} autre(s) carte(s) masquée(s)",
       hiddenCardsHint: "Masquées hors mode édition (pop-ups fermées, conditions de visibilité).",
       popupNoHash: "Pop-up sans hash",
       backupFound: "Aucun template partagé trouvé, mais une sauvegarde de {count} template(s) du {date} existe.",
+      backupLost: "{count} template(s) de votre sauvegarde ne sont plus dans le stockage : {names}.",
       backupRestore: "Restaurer les templates",
+      backupDiscard: "Les abandonner",
+      confirmBackupDiscard: "Abandonner {count} template(s) de votre sauvegarde ? Ils ne pourront plus être restaurés : {names}.",
       restored: "{count} template(s) restauré(s).",
       confirmDeleteLocal: "Ce dashboard stocke {count} template(s) Declutter Plus. Le supprimer les efface.\n\nLe supprimer quand même ?",
       deleteCancelled: "Suppression annulée.",
@@ -308,22 +364,34 @@
       fieldName: "Nom du template",
       fieldDescription: "Description",
       storageShared: "Stocké dans les données système de Home Assistant : utilisable sur tous les dashboards et inclus dans les sauvegardes Home Assistant.",
-      noVariables: "Ce template n'a pas de variable.",
       defaultValue: "Défaut : {value}",
       templateVars: "Réglages variables du template",
       templateVarsHelp: "Ces réglages de la carte peuvent changer sur chaque carte Declutter Plus.",
       addVariable: "Rendre un réglage variable…",
       removeVar: "Retirer la variable {name}",
       nonCardHelp: "Ce template {kind} se modifie en YAML (éditeur de code de cette carte).",
+      cardIsVariable: "Cette carte entière est la valeur de la variable « {name} » : changez plutôt cette valeur.",
       confirmDelete: "Supprimer le template Declutter Plus « {name} » ?\n\nIl est stocké {where} et peut être utilisé par d'autres cartes Declutter Plus. {usage}\nCes cartes afficheront « Template introuvable » une fois le template supprimé.\n\nIl pourra être restauré depuis la corbeille (Gérer les templates).",
       confirmRemoveCard: "Retirer cette carte du template Declutter Plus « {name} » ?\n\nLe template est stocké {where} : la modification s'applique à toutes les cartes Declutter Plus qui l'utilisent. {usage}",
       whereShared: "dans le stockage système (tous les dashboards)",
       whereLocal: "dans ce dashboard (ancien stockage)",
       usageCount: "Il est actuellement utilisé par {cards} carte(s) sur {dashboards} dashboard(s).",
+      usageTemplates: "Il est aussi contenu dans {count} autre(s) template(s) : {names}.",
       usageUnknown: "Son utilisation sur les autres dashboards n'a pas pu être vérifiée.",
-      confirmOverwrite: "Le template « {name} » existe déjà à cet endroit. L'écraser ?",
+      confirmOverwrite: "Un autre template nommé « {name} » existe déjà. Le remplacer ?",
+      confirmDeleteOwn: "Supprimer le template Declutter Plus « {name} » de ce dashboard (ancien stockage) ?\n\n{usage}\nLe stockage système a aussi un template « {name} » : ces cartes afficheront celui-là.\n\nLe template supprimé pourra être restauré depuis la corbeille (Gérer les templates).",
+      goesToTrash: "Le template remplacé va dans la corbeille.",
+      confirmShadow: "Des cartes affichent un autre template du même nom ({names}) sur ces dashboards : {dashboards}. Elles afficheront désormais celui-ci.\n\nContinuer ?",
+      confirmConflict: "Le template « {name} » a été modifié ou supprimé ailleurs (autre onglet ou autre administrateur) depuis que vous l'avez ouvert, et les deux changements ne peuvent pas être réunis.\n\nOK : garder votre version ; l'autre va dans la corbeille.\nAnnuler : ne rien enregistrer.",
+      confirmSharedVar: "La variable « {name} » sert aussi à d'autres réglages de ce template.\n\nOK : changer sa valeur partout.\nAnnuler : changer seulement ce réglage, qui ne sera plus lié à la variable.",
       saved: "Template enregistré.",
+      notSaved: "Rien n'a été enregistré.",
+      saveUnsure: "Connexion coupée pendant l'enregistrement : la modification a peut-être été enregistrée. Vérifiez avant de recommencer.",
+      cardGone: "Cette carte ou sa section n'est plus dans le dashboard : elle a été supprimée, déplacée ou remplacée entre-temps. Rien n'a été enregistré.",
+      templateNeeded: "Choisissez ou créez d'abord un template.",
+      ownValueKept: "Valeur par défaut changée pour : {names}. Cette carte garde sa propre valeur, réglée dans Variables.",
       varsRemoved: "Variable(s) retirée(s) avec leur réglage : {names}.",
+      varsLeaving: "Variable(s) utilisée(s) par cette carte seulement, retirée(s) avec elle : {names}.",
       notLinked: "Template « {name} » enregistré, mais cette carte n'a pas pu y être reliée : indiquez « template: {name} » dans son code.",
       deleted: "Template supprimé.",
       copied: "Carte copiée.",
@@ -343,20 +411,25 @@
       importDone: "{count} template(s) importé(s).",
       importSkipped: "{count} entrée(s) invalide(s) ignorée(s).",
       importNone: "Aucun template Declutter Plus ou decluttering-card dans ce fichier.",
+      importPartly: "Import incomplet : {count} template(s) importé(s), mais pas ceux qui restent dans ce dashboard, dont l'enregistrement a échoué : {names} ({message}).",
       importConflict: "{count} template(s) existent déjà avec un contenu différent : {names}.\n\nOK : les remplacer (les versions actuelles vont dans la corbeille).\nAnnuler : les importer sous un nouveau nom.",
       usedIn: "Utilisé dans",
       usedNowhere: "Utilisé sur aucun dashboard.",
+      placeTemplate: "Template « {name} »",
       defaultDashboard: "Aperçu",
       renamedCards: "Template renommé : {cards} carte(s) mise(s) à jour sur {dashboards} dashboard(s).",
       renameFailed: "{failed} dashboard(s) n'ont pas pu être lus ou mis à jour (connexion coupée, mode YAML ?) : {names}. Leurs cartes qui utilisent ce template affichent « Template introuvable » : corrigez le nom dans ces cartes, ou redonnez son ancien nom au template.",
       trashTitle: "Corbeille",
       trashHelp: "Les templates supprimés et les versions remplacées par une modification (la version d'avant chaque session de modifications), un import ou une restauration peuvent être restaurés. Les {max} dernières opérations sont gardées, communes à tous les administrateurs.",
       trashLibrary: "bibliothèque {name}",
+      trashDashboard: "dashboard {name}",
       trashEmpty: "La corbeille est vide.",
       trashDeleted: "supprimé",
       trashModified: "version précédente",
       restore: "Restaurer",
       restoredOne: "Template « {name} » restauré.",
+      restoredIn: "Template « {name} » restauré sur le dashboard « {dashboard} », où il avait été supprimé.",
+      restoredBeside: "Template « {name} » restauré pour les autres dashboards. Celui-ci garde son propre template du même nom.",
       confirmRestore: "Un template nommé « {name} » existe. Le remplacer par cette version ?\n\nLa version actuelle va dans la corbeille.",
       trashClear: "Vider la corbeille",
       confirmTrashClear: "Vider la corbeille ? Ses templates ne pourront plus être restaurés.",
@@ -428,6 +501,10 @@
     return Object.prototype.hasOwnProperty.call(vars, name);
   }
 
+  function ownValue(object, key) {
+    return hasVar(object, key) ? object[key] : undefined;
+  }
+
   function valueToText(v) {
     return typeof v === "object" && v !== null ? JSON.stringify(v) : String(v);
   }
@@ -452,6 +529,15 @@
     return true;
   }
 
+  // Copie de root où la valeur à cet endroit est remplacée. Tout le reste est le même, pas une copie.
+  function withPath(root, path, value) {
+    if (!path.length) return value;
+    const list = Array.isArray(root) || (root === undefined && typeof path[0] === "number");
+    const copy = list ? (root || []).slice() : Object.assign({}, root);
+    copy[path[0]] = withPath(copy[path[0]], path.slice(1), value);
+    return copy;
+  }
+
   function samePath(a, b) {
     return a.length === b.length && a.every(function (k, i) {
       return String(k) === String(b[i]);
@@ -473,20 +559,52 @@
     });
   }
 
-  // Chemin d'un objet égal à target dans root ; [] si c'est root, null si absent.
-  function findConfigPath(root, target) {
+  // Chemin de target dans root : cet objet lui-même, sinon le premier qui lui est égal (deux
+  // cartes d'une pile peuvent être identiques), de préférence un qui n'était pas déjà au même
+  // endroit dans before. [] si c'est root, null si absent.
+  function findConfigPath(root, target, before) {
     const stack = [{ node: root, path: [] }];
-    let guard = 0;
-    while (stack.length && guard < DOM_GUARD) {
-      guard++;
+    let equal = null;
+    let added = null;
+    while (stack.length) {
       const item = stack.pop();
       if (item.node === null || typeof item.node !== "object") continue;
-      if (sameConfig(item.node, target)) return item.path;
-      Object.keys(item.node).forEach(function (key) {
-        stack.push({ node: item.node[key], path: item.path.concat(Array.isArray(item.node) ? Number(key) : key) });
-      });
+      if (item.node === target) return item.path;
+      if ((!equal || (before && !added)) && sameConfig(item.node, target)) {
+        equal = equal || item.path;
+        if (before && !sameConfig(getPath(before, item.path), target)) added = item.path;
+      }
+      // dans l'ordre du document : le premier est lu en premier
+      Object.keys(item.node)
+        .reverse()
+        .forEach(function (key) {
+          stack.push({ node: item.node[key], path: item.path.concat(Array.isArray(item.node) ? Number(key) : key) });
+        });
     }
-    return null;
+    return added || equal;
+  }
+
+  // Même chose pour une carte telle qu'un éditeur l'a reçue : card-mod lui cache sa clé
+  function findCardPath(root, shown) {
+    const bare = function (config) {
+      const copy = clone(config);
+      walkConfig(copy, function (node) {
+        delete node.card_mod;
+      });
+      return copy;
+    };
+    return findConfigPath(root, shown) || findConfigPath(bare(root), bare(shown));
+  }
+
+  // Copie de config avec ce qui a changé de before à after, deux versions de la même carte
+  function withChanges(config, before, after) {
+    const next = Object.assign({}, config);
+    Object.keys(Object.assign({}, before, after)).forEach(function (key) {
+      if (sameConfig(before[key], after[key])) return;
+      if (after[key] === undefined) delete next[key];
+      else next[key] = after[key];
+    });
+    return next;
   }
 
   // Passe une fois sur chaque objet d'une config, sans limite de taille.
@@ -504,8 +622,58 @@
     }
   }
 
+  // Même chose pour un dashboard, ou une partie, sauf decluttering_templates, jamais modifié :
+  // visit(objet, inTemplate), inTemplate = dans un template 1.x de ce dashboard.
+  function walkDashboard(config, visit) {
+    if (config === null || typeof config !== "object") return;
+    visit(config);
+    Object.keys(config).forEach(function (key) {
+      if (key !== LEGACY_KEY) walkConfig(config[key], (node) => visit(node, key === TEMPLATES_KEY));
+    });
+  }
+
   function isTemplateCard(node) {
     return TEMPLATE_TYPES.indexOf(node.type) !== -1 && typeof node.template === "string";
+  }
+
+  // Nom choisi ici : lettres, chiffres, _ et -. Un template copié ou importé garde le sien.
+  function isValidName(name) {
+    return NAME_RE.test(name) && isStorableName(name);
+  }
+
+  function isStorableName(name) {
+    return !!name.trim() && name !== "__proto__";
+  }
+
+  // Le même nom peut exister dans plusieurs bibliothèques.
+  function templateId(library, name) {
+    return (library || SHARED_DASHBOARD) + "/" + name;
+  }
+
+  // Cartes Declutter Plus d'une config qui ont un template
+  function templateCards(root) {
+    const found = [];
+    walkConfig(root, function (node) {
+      if (isTemplateCard(node) && node.template) found.push(node);
+    });
+    return found;
+  }
+
+  // Leur nombre par template : { id: nombre }
+  function countTemplateCards(root) {
+    const found = Object.create(null);
+    templateCards(root).forEach(function (card) {
+      const id = templateId(card.library, card.template);
+      found[id] = (found[id] || 0) + 1;
+    });
+    return found;
+  }
+
+  // Ajoute à found (Set) les bibliothèques que nomment les cartes Declutter Plus d'une config
+  function addLibraries(root, found) {
+    walkConfig(root, function (node) {
+      if (isTemplateCard(node)) found.add(node.library || SHARED_DASHBOARD);
+    });
   }
 
   // Feuilles scalaires d'une config (hors clés « type »), candidates aux variables.
@@ -527,25 +695,40 @@
     return out;
   }
 
+  // Compte le texte ajouté par les variables : trente variables qui citent chacune deux fois la
+  // suivante en donneraient un milliard, et la page se bloquerait.
+  function valueCounter() {
+    let left = VALUES_MAX_CHARS;
+    return function (text) {
+      left -= text.length;
+      if (left < 0) throw new Error("variables produce too much content");
+      return text;
+    };
+  }
+
   // Remplace les [[variables]]. Une chaîne réduite à « [[x]] » reprend la valeur
-  // brute (objet, nombre, booléen) ; sinon la valeur est insérée comme texte.
-  function substitute(node, vars) {
+  // brute (objet, nombre, booléen) ; sinon la valeur est insérée comme texte. count : voir
+  // valueCounter.
+  function substitute(node, vars, count) {
     if (typeof node === "string") {
       const exact = node.match(EXACT_VAR_RE);
-      if (exact) return hasVar(vars, exact[1]) ? clone(vars[exact[1]]) : node;
+      if (exact) {
+        const value = hasVar(vars, exact[1]) ? vars[exact[1]] : node;
+        return value === undefined ? value : JSON.parse(count(JSON.stringify(value)));
+      }
       return node.replace(VAR_RE, function (m, name) {
-        return hasVar(vars, name) && vars[name] !== undefined ? valueToText(vars[name]) : m;
+        return hasVar(vars, name) && vars[name] !== undefined ? count(valueToText(vars[name])) : m;
       });
     }
     if (Array.isArray(node)) {
       return node.map(function (item) {
-        return substitute(item, vars);
+        return substitute(item, vars, count);
       });
     }
     if (isObject(node)) {
       const out = {};
       Object.keys(node).forEach(function (key) {
-        out[substitute(key, vars)] = substitute(node[key], vars);
+        out[substitute(key, vars, count)] = substitute(node[key], vars, count);
       });
       return out;
     }
@@ -571,12 +754,49 @@
     return set;
   }
 
-  // Défauts + valeurs données, puis résolution des variables qui en référencent d'autres.
-  function resolveVariables(defaults, given) {
+  // Un texte saisi cite une variable : une de celles du template (names), ou un nom qui en a
+  // l'air. Le JavaScript de button-card, [[[ … ]]], n'en cite pas.
+  function citesVariable(value, names) {
+    return Array.from(collectVars(value)).some(function (name) {
+      return PLAIN_VAR_RE.test(name) || names.indexOf(name) !== -1;
+    });
+  }
+
+  // Variables qui se citent elles-mêmes, directement ou par une autre.
+  function selfCiting(vars) {
+    const cited = Object.create(null);
+    Object.keys(vars).forEach(function (name) {
+      cited[name] = Array.from(collectVars(vars[name])).filter(function (other) {
+        return hasVar(vars, other);
+      });
+    });
+    return Object.keys(vars).filter(function (name) {
+      const seen = new Set();
+      const next = cited[name].slice();
+      while (next.length) {
+        const other = next.pop();
+        if (other === name) return true;
+        if (seen.has(other)) continue;
+        seen.add(other);
+        next.push.apply(next, cited[other]);
+      }
+      return false;
+    });
+  }
+
+  // Défauts + valeurs données, puis résolution des variables qui en citent d'autres. Une
+  // variable qui se cite elle-même reste telle quelle : la remplacer n'aurait pas de fin.
+  function resolveVariables(defaults, given, count) {
+    count = count || valueCounter();
     let merged = Object.assign({}, defaults, given);
+    const loops = selfCiting(merged);
     for (let i = 0; i < MAX_VAR_PASSES; i++) {
       const before = JSON.stringify(merged);
-      merged = substitute(merged, merged);
+      const known = Object.assign({}, merged);
+      loops.forEach(function (name) {
+        delete known[name];
+      });
+      merged = substitute(merged, known, count);
       if (JSON.stringify(merged) === before) break;
     }
     return merged;
@@ -602,11 +822,13 @@
     };
   }
 
+  // Lève une exception si les variables produisent trop de contenu
   function renderTemplate(tpl, given) {
-    const vars = resolveVariables(tpl.defaults, given);
+    const count = valueCounter();
+    const vars = resolveVariables(tpl.defaults, given, count);
     return {
-      config: substitute(tpl.config, vars),
-      grid_options: tpl.grid_options ? substitute(tpl.grid_options, vars) : null
+      config: substitute(tpl.config, vars, count),
+      grid_options: tpl.grid_options ? substitute(tpl.grid_options, vars, count) : null
     };
   }
 
@@ -640,14 +862,68 @@
   }
 
   // Connexion coupée : la bibliothèque de HA rejette avec { error: { code, message } }.
+  // Déjà coupée, elle rejette avec le seul code.
   function errorMessage(err) {
     const e = err && isObject(err.error) ? err.error : err;
-    return (e && (e.message || e.code)) || String(err);
+    return e === ERR_CONNECTION_LOST ? "Connection lost" : (e && (e.message || e.code)) || String(err);
+  }
+
+  function isConnectionLost(err) {
+    const e = err && isObject(err.error) ? err.error : err;
+    return e === ERR_CONNECTION_LOST || !!(e && e.code === ERR_CONNECTION_LOST);
+  }
+
+  // Résout true au retour de la connexion, ou false après RECONNECT_MS.
+  function connectionBack(hass) {
+    const conn = hass.connection;
+    if (!conn || conn.connected !== false || typeof conn.addEventListener !== "function") return Promise.resolve(true);
+    return new Promise(function (resolve) {
+      const done = function () {
+        clearTimeout(timer);
+        conn.removeEventListener("ready", done);
+        resolve(conn.connected !== false);
+      };
+      const timer = setTimeout(done, RECONNECT_MS);
+      conn.addEventListener("ready", done);
+    });
+  }
+
+  // Résout fn(), refaite au retour de la connexion si elle était coupée (left essais). Une écriture
+  // qui passe par ici doit pouvoir être faite deux fois : la première a peut-être abouti.
+  function retry(hass, fn, left) {
+    const tries = left || SAVE_ATTEMPTS;
+    return fn().catch(function (e) {
+      if (tries < 2 || !isConnectionLost(e)) throw e;
+      return connectionBack(hass).then(function (back) {
+        if (!back) throw e;
+        return retry(hass, fn, tries - 1);
+      });
+    });
+  }
+
+  // Écriture ratée (error). Connexion coupée : seule la réponse s'est peut-être perdue ; résout, au
+  // retour de la connexion, check() : true si l'écriture a été faite. Impossible à savoir : le dire.
+  function wasWritten(hass, error, check) {
+    if (!isConnectionLost(error)) throw error;
+    return connectionBack(hass)
+      .then(function (back) {
+        if (!back) throw error;
+        return retry(hass, check);
+      })
+      .catch(function () {
+        throw Object.assign(readableError(t(resolveLang(hass), "saveUnsure")), { code: ERR_CONNECTION_LOST, unsure: true });
+      });
+  }
+
+  // Erreur dont le texte s'affiche tel quel
+  function readableError(text) {
+    return Object.assign(new Error(text), { readable: true });
   }
 
   function errorText(lang, err) {
     const msg = errorMessage(err);
     if (msg === "dashboard unavailable") return t(lang, "dashboardUnavailable");
+    if (err && err.readable) return msg;
     return tSub(lang, err && err.trashFailed ? "trashFailed" : "error", { message: msg });
   }
 
@@ -749,15 +1025,18 @@
     config.views.forEach(function (view, v) {
       const viewName = view.title || view.path || "#" + (v + 1);
       (Array.isArray(view.sections) ? view.sections : []).forEach(function (section, i) {
-        const cards = (Array.isArray(section.cards) ? section.cards : []).filter(function (card) {
-          return isObject(card) && typeof card.type === "string" && card.type.indexOf("custom:declutter-plus") !== 0;
+        const all = (Array.isArray(section.cards) ? section.cards : []).filter(function (card) {
+          return isObject(card) && typeof card.type === "string";
+        });
+        const cards = all.filter(function (card) {
+          return card.type.indexOf("custom:declutter-plus") !== 0;
         });
         if (!cards.length) return;
         const heading = cards.find(function (card) {
           return card.type === "heading" && card.heading;
         });
         const title = (heading && heading.heading) || section.title || tSub(lang, "sectionLabel", { index: i + 1 });
-        out.push({ label: viewName + " › " + title, title: title, cards: cards });
+        out.push({ label: viewName + " › " + title, title: title, cards: cards, skipped: all.length - cards.length });
       });
     });
     return out;
@@ -788,6 +1067,13 @@
     info.appendChild(hash);
     info.appendChild(hint);
     card.appendChild(info);
+    return card;
+  }
+
+  // Place d'une carte facultative laissée vide, dans l'aperçu de l'éditeur.
+  function createEmptyCard() {
+    const card = document.createElement("div");
+    card.style.cssText = "min-height:56px;box-sizing:border-box;border:1px dashed var(--divider-color);border-radius:var(--ha-card-border-radius,12px)";
     return card;
   }
 
@@ -919,6 +1205,12 @@
     }
   }
 
+  // Config affichée par la boîte d'édition, avec les réglages pas encore enregistrés
+  function dialogConfig() {
+    const dialog = activeEditDialog();
+    return dialog && dialog._params && isObject(dialog._cardConfig) ? dialog._cardConfig : null;
+  }
+
   // Force l'état « modifié » pour que le bouton Enregistrer de HA reste actif.
   // La référence (« initial ») reçoit un marqueur : l'état diffère de la config
   // courante (Enregistrer actif), et « Annuler » restaure cette référence, donc
@@ -1033,16 +1325,54 @@
       });
   }
 
-  // Échap ne doit fermer que cette popup : HA écoute la touche sur le document et
-  // fermerait aussi sa boîte d'édition. Après un clic sur du texte ou sur un bouton
-  // redessiné, le focus retombe sur la page : la touche part alors de body.
-  function holdEscape(dialog) {
+  // Popup native (<dialog> modal) dans parent : passe au-dessus de la boîte de Home Assistant, et
+  // se ferme avec elle (bouton Retour du téléphone). onClosed : appelée à la fermeture, quelle
+  // qu'en soit la cause. Renvoie { dialog, root (contenu), close }.
+  function openPopup(parent, width, onClosed) {
     const page = document.documentElement;
-    const hold = function (ev) {
-      if (!dialog.isConnected) page.removeEventListener("keydown", hold);
-      else if (ev.key === "Escape" && (ev.target === document.body || ev.composedPath().indexOf(dialog) !== -1)) ev.stopPropagation();
+    const dialog = document.createElement("dialog");
+    dialog.style.cssText =
+      "padding:0;border:none;border-radius:24px;width:" +
+      width +
+      ";max-height:90vh;overflow:auto;background:var(--card-background-color,#fff);color:var(--primary-text-color);" +
+      "font-family:var(--ha-font-family-body,Roboto,sans-serif)";
+    const host = document.createElement("div");
+    const root = host.attachShadow({ mode: "open" });
+    let open = true;
+    // Échap ne doit fermer que cette popup : HA écoute la touche sur le document et
+    // fermerait aussi sa boîte d'édition. Après un clic sur du texte ou sur un bouton
+    // redessiné, le focus retombe sur la page : la touche part alors de body.
+    const holdEscape = function (ev) {
+      if (ev.key === "Escape" && (ev.target === document.body || ev.composedPath().indexOf(dialog) !== -1)) ev.stopPropagation();
     };
-    page.addEventListener("keydown", hold);
+    const onOtherClosed = function (ev) {
+      if (ev.detail && ev.detail.dialog === "hui-dialog-edit-card") close();
+    };
+    const close = function () {
+      if (!open) return;
+      open = false;
+      page.removeEventListener("keydown", holdEscape);
+      window.removeEventListener("dialog-closed", onOtherClosed, true);
+      try {
+        dialog.close();
+      } catch (e) {}
+      dialog.remove();
+      if (onClosed) onClosed();
+    };
+    dialog.addEventListener("cancel", function (ev) {
+      ev.preventDefault();
+      close();
+    });
+    page.addEventListener("keydown", holdEscape);
+    window.addEventListener("dialog-closed", onOtherClosed, true);
+    dialog.appendChild(host);
+    parent.appendChild(dialog);
+    try {
+      dialog.showModal();
+    } catch (e) {
+      dialog.setAttribute("open", "");
+    }
+    return { dialog: dialog, root: root, close: close };
   }
 
   // Toast natif de HA (visible aussi sur mobile, où le panneau peut être hors écran)
@@ -1082,9 +1412,9 @@
     });
   }
 
-  // Mode YAML : sans éditeur graphique, la nouvelle config d'une carte passe par
-  // l'éditeur d'élément de la boîte. false si la carte n'y est pas retrouvée.
-  function pushDialogConfig(previous, next) {
+  // Change la config affichée par la boîte d'édition : change(config) en donne une nouvelle, ou
+  // null pour ne rien changer. Renvoie true si elle a été changée.
+  function changeDialogConfig(change) {
     const dialog = activeEditDialog();
     const editor =
       dialog && dialog._params
@@ -1092,23 +1422,66 @@
             return el.localName === "hui-card-element-editor";
           })
         : null;
-    const path = editor && isObject(editor.value) ? findConfigPath(editor.value, previous) : null;
-    if (!path) return false;
-    let root = clone(next);
-    if (path.length) {
-      root = clone(editor.value);
-      setPath(root, path, clone(next));
-    }
-    editor.value = root;
+    const next = editor && isObject(editor.value) ? change(editor.value) : null;
+    if (!next) return false;
+    editor.value = next;
     syncDialogYaml(dialog, dialog._params);
     return true;
   }
 
-  // Éditeurs enfants ouverts dans la boîte d'édition de HA, du plus ancien au plus
-  // récent (templates imbriqués) : seul le dernier réagit à la fermeture de la boîte.
+  // Carte sans éditeur graphique (mode YAML, autre onglet d'une pile) : sa nouvelle config
+  // passe par l'éditeur d'élément de la boîte. false si la carte n'y est pas retrouvée.
+  function pushDialogConfig(previous, next) {
+    return changeDialogConfig(function (root) {
+      const path = findConfigPath(root, previous);
+      return path && withPath(root, path, next);
+    });
+  }
+
+  // Appelle fn à la prochaine fermeture de la boîte d'édition
+  function whenClosed(fn) {
+    const onClosed = function (ev) {
+      if (!ev.detail || ev.detail.dialog !== "hui-dialog-edit-card") return;
+      window.removeEventListener("dialog-closed", onClosed, true);
+      fn();
+    };
+    window.addEventListener("dialog-closed", onClosed, true);
+  }
+
+  // Enregistrement à rendre à la boîte d'édition : start(isLeft) le demande. À la fin, HA la ferme, quoi
+  // qu'elle montre alors ; il ne doit donc pas attendre la fin si elle a été :
+  // - fermée (Annuler reste actif) : il refermerait celle qui serait ouverte. Un échec est annoncé ici ;
+  // - rouverte sur une autre carte, sans être fermée (Bubble Card : isLeft). Une erreur : HA n'en fait
+  //   qu'afficher le message.
+  function untilClosed(hass, start) {
+    const dialog = activeEditDialog();
+    const params = dialog && dialog._params;
+    let closed = false;
+    const closing = new Promise(function (resolve) {
+      whenClosed(function () {
+        closed = true;
+        resolve();
+      });
+    });
+    const isLeft = () => !closed && !!dialog && dialog._params !== params;
+    const saved = start(isLeft);
+    saved.catch(function (e) {
+      if (closed) showToast(errorMessage(e));
+    });
+    const shown = saved.then(function (result) {
+      if (isLeft()) throw new Error(haLabel(hass, "ui.common.successfully_saved", resolveLang(hass), "saved"));
+      return result;
+    });
+    return Promise.race([shown, closing]);
+  }
+
+  // Éditeurs enfants ouverts dans la boîte d'édition de HA, du plus ancien au plus récent
+  // (templates imbriqués) : seul le dernier réagit à la fermeture de la boîte. Chacun y reste
+  // jusqu'au retour à la carte parente.
   const openChildren = [];
 
-  // opts : { hass, mode: "add" | "edit", card, ownConfig, onSave(card) -> Promise<nouvelle config> }
+  // opts : { hass, mode: "add" | "edit", card, ownConfig, source (config de cette carte dans la
+  // boîte), target (template modifié, voir _target), onSave(card) -> Promise<nouvelle config> }.
   // Résout { ok, reason }.
   function openNativeCardDialog(opts) {
     const dialog = activeEditDialog();
@@ -1119,26 +1492,30 @@
 
     const parent = Object.assign({}, dialog._params);
     // config affichée par la boîte, avec les réglages changés mais pas encore enregistrés
-    const rootConfig = isObject(dialog._cardConfig) ? dialog._cardConfig : parent.cardConfig;
-    let ownPath = findConfigPath(rootConfig, opts.ownConfig);
+    let rootConfig = isObject(dialog._cardConfig) ? dialog._cardConfig : parent.cardConfig;
+    let ownPath = findCardPath(rootConfig, opts.source);
     if (!ownPath && isObject(rootConfig) && rootConfig.type === "custom:" + CARD_TAG) ownPath = [];
-    const wasDirty = !!dialog.isDirtyState;
     const page = location.pathname;
+    const session = dialogSession();
+    if (dialog.isDirtyState) session.dirty = true;
+    const childSession = newSession(session);
+    const before = opts.ownConfig;
     let nextOwnConfig = null;
+    let saving = Promise.resolve(); // enregistrement demandé dans l'éditeur enfant
+    let otherClose = null; // closeDialog posé par un éditeur parent (Bubble Card)
 
     // Retour à la carte Declutter Plus. Boîte déjà fermée : HA la rouvre lui-même, ce
     // qui garde le fonctionnement du bouton Retour du navigateur ou du téléphone.
     const reopenParent = function () {
-      const own = nextOwnConfig || opts.ownConfig;
-      let config = clone(own);
-      if (!ownPath || ownPath.length) {
-        config = clone(rootConfig);
-        if (ownPath) setPath(config, ownPath, clone(own));
-        else if (nextOwnConfig && !sameConfig(nextOwnConfig, opts.ownConfig)) {
-          showToast(tSub(resolveLang(opts.hass), "notLinked", { name: nextOwnConfig.template }));
-        }
+      if (otherClose) dialog.closeDialog = otherClose;
+      let config = rootConfig;
+      if (nextOwnConfig && ownPath) {
+        config = withPath(rootConfig, ownPath, withChanges(getPath(rootConfig, ownPath), before, nextOwnConfig));
+      } else if (nextOwnConfig && !sameConfig(nextOwnConfig, opts.ownConfig)) {
+        showToast(tSub(resolveLang(opts.hass), "notLinked", { name: nextOwnConfig.template }));
       }
-      const params = Object.assign({}, parent, { cardConfig: config });
+      const params = Object.assign({}, parent, { cardConfig: clone(config) });
+      sessions.set(params, session);
       // la config du dashboard a pu changer (template enregistré localement)
       const ll = findLovelace(null);
       if (ll && "lovelaceConfig" in params) params.lovelaceConfig = ll.config;
@@ -1154,43 +1531,74 @@
         });
       }
       syncDialogYaml(dialog, params);
-      if (nextOwnConfig || wasDirty) {
+      if (nextOwnConfig) session.dirty = true;
+      if (session.dirty) {
         whileShown(dialog, params, DIRTY_TICKS, function () {
           forceDialogDirty(dialog);
         });
       }
     };
 
-    let otherClose = null;
     const child = {
+      session: session, // celle de la carte parente
       // false si l'éditeur enfant était déjà terminé
-      end: function (leaving) {
+      end: function () {
         const i = openChildren.indexOf(child);
         if (i === -1) return false;
         openChildren.splice(i, 1);
         window.removeEventListener("dialog-closed", onClosed, true);
-        if (otherClose && !leaving) dialog.closeDialog = otherClose;
         return true;
+      },
+      // config à rendre, changée depuis un éditeur ouvert par-dessus (voir followChange)
+      change: function (change) {
+        rootConfig = change(rootConfig);
+        nextOwnConfig = change(nextOwnConfig);
+        opts.ownConfig = change(opts.ownConfig);
+      },
+      // template renommé (voir followRename) : le template à modifier suit
+      rename: function (rename) {
+        const current = opts.target && opts.target.current;
+        if (!current) return;
+        if (rename.nested) current.found.raw = renamedCopy(current.found.raw, rename, true);
+        current.given = renamedCopy(current.given, rename);
+        // lui-même renommé : il est désormais dans la bibliothèque
+        if (!isRenamed(current.path, current.name, rename)) return;
+        current.path = rename.path;
+        current.name = rename.to;
+        current.found.scope = SCOPE_SHARED;
       }
     };
 
     // HA ferme en deux temps (animation, puis paramètres effacés et « dialog-closed »).
     // Seul cet événement couvre toutes les façons de fermer : boutons, Échap, clic à
     // côté, retour du téléphone.
+    // page quittée : ne rien rouvrir par-dessus la nouvelle
+    const pageLeft = function () {
+      if (location.pathname === page) return false;
+      openChildren.slice().forEach(function (c) {
+        c.end();
+      });
+      return true;
+    };
+
     const onClosed = function (ev) {
       if (!ev.detail || ev.detail.dialog !== "hui-dialog-edit-card") return;
       if (openChildren[openChildren.length - 1] !== child) return;
       setTimeout(function () {
         // boîte rouverte aussitôt par un autre éditeur (Bubble Card) : pas encore fini
         if (dialog._params || openChildren[openChildren.length - 1] !== child) return;
-        if (location.pathname !== page) {
-          // page quittée : ne rien rouvrir par-dessus la nouvelle
-          openChildren.slice().forEach(function (c) {
-            c.end(true);
-          });
-        } else if (child.end()) {
-          reopenParent();
-        }
+        window.removeEventListener("dialog-closed", onClosed, true);
+        // enregistrement encore en cours : il donne la carte à rendre
+        Promise.all([saving, childSession.saving]).then(goBack);
+      }, 0);
+    };
+
+    // Autre carte ouverte pendant cette attente : revenir quand sa boîte sera fermée
+    const goBack = function () {
+      setTimeout(function () {
+        if (pageLeft() || openChildren.indexOf(child) === -1) return;
+        if (dialog._params || openChildren[openChildren.length - 1] !== child) whenClosed(goBack);
+        else if (child.end()) reopenParent();
       }, 0);
     };
 
@@ -1202,6 +1610,7 @@
         delete dialog.closeDialog;
       }
       openChildren.push(child);
+      sessions.set(params, childSession);
       window.addEventListener("dialog-closed", onClosed, true);
       const failed = function (e) {
         console.error("[declutter-plus] cannot open card editor", e);
@@ -1216,13 +1625,30 @@
       syncDialogYaml(dialog, params);
     };
 
+    // « Declutter Plus : coller la carte copiée », choisie dans le sélecteur : c'est la carte
+    // copiée que l'on ajoute
+    const unwrapPaste = function (card) {
+      const wrapped = isObject(card) && card.type === "custom:" + CARD_TAG && !card.template && isObject(card.paste);
+      return wrapped ? card.paste : card;
+    };
+
     // enregistrement d'une carte par l'éditeur enfant
     const saveCard = function (card) {
       if (!isObject(card)) return Promise.reject(new Error("no card to save"));
-      return Promise.resolve(opts.onSave(clone(card))).then(function (own) {
-        if (own) nextOwnConfig = own;
-      });
+      const next = followMoves(unwrapPaste(card), openedOn(session.opening), childSession);
+      const saved = trackWrite(
+        Promise.resolve(opts.onSave(clone(next))).then(function (own) {
+          if (own) nextOwnConfig = own;
+        })
+      );
+      saving = saved.catch(function () {});
+      return saved;
     };
+    const saveChild = function (card) {
+      return untilClosed(opts.hass, () => saveCard(card));
+    };
+    saveChild.whole = saveCard; // attendu jusqu'au bout par l'éditeur d'une carte imbriquée (_hookSave)
+    saveChild.session = childSession;
 
     // Édition : l'éditeur enfant s'ouvre directement dans la boîte courante
     // (paramètres actuels de HA : cardConfig + saveCardConfig), sans élément fantôme.
@@ -1230,7 +1656,7 @@
       const card = clone(opts.card);
       showChild({
         lovelaceConfig: parent.lovelaceConfig,
-        saveCardConfig: saveCard,
+        saveCardConfig: saveChild,
         cardConfig: card,
         sectionConfig: { type: "grid", cards: [card] }
       });
@@ -1258,7 +1684,7 @@
       if (detail.dialogTag !== "hui-dialog-edit-card") return;
       ev.stopImmediatePropagation();
       ev.stopPropagation();
-      pendingChild = Object.assign({}, detail.dialogParams, { saveCardConfig: saveCard });
+      pendingChild = Object.assign({}, detail.dialogParams, { cardConfig: unwrapPaste(detail.dialogParams.cardConfig), saveCardConfig: saveChild });
     };
 
     const onCreateClosed = function (ev) {
@@ -1289,7 +1715,7 @@
   // ---------------------------------------------------------------------------
   // Stockage partagé (données système de HA) et local
 
-  const libraries = {};
+  const libraries = Object.create(null);
   const liveCards = new Set();
 
   function libraryEntry(path) {
@@ -1300,6 +1726,7 @@
         legacy: false,
         error: null,
         templates: {},
+        writes: [], // numéros des dernières écritures (voir saveShared)
         promise: null,
         subscribed: false,
         listeners: new Set()
@@ -1309,6 +1736,11 @@
   }
 
   function notifyLibrary(entry) {
+    if (!entry.error) {
+      Object.keys(entry.templates).forEach(function (name) {
+        movesSeen[templateId(entry.path, name)] = moves.length;
+      });
+    }
     entry.listeners.forEach(function (fn) {
       try {
         fn(entry);
@@ -1319,27 +1751,47 @@
   }
 
   // Clé des données système de Home Assistant (lisibles par tous, écrites par un
-  // administrateur, abonnement aux modifications) : plus de dashboard caché.
+  // administrateur, abonnement aux modifications) : plus de dashboard caché. Une bibliothèque
+  // nommée « trash » n'est pas la corbeille.
   function systemKey(path) {
-    return path === SHARED_DASHBOARD ? SYSTEM_KEY : SYSTEM_KEY + "_" + path;
+    if (path === SHARED_DASHBOARD) return SYSTEM_KEY;
+    const key = SYSTEM_KEY + "_" + path;
+    return key === TRASH_KEY || key === DECL_COPIED_KEY ? SYSTEM_KEY + "/" + path : key;
   }
 
   // Sauvegarde des templates partagés dans les données utilisateur de HA (côté
-  // serveur), pour restaurer après un effacement accidentel.
-  const backupSignatures = {};
+  // serveur), pour restaurer après un effacement accidentel : { path, saved_at, templates, lost }.
+  // lost : noms de ceux qui ont disparu du stockage sans avoir été supprimés ; ils sont gardés
+  // jusqu'à ce que l'utilisateur les restaure ou les abandonne.
+  // changed : les templates viennent d'être modifiés ; sinon (page ouverte), rien n'est réécrit
+  // si la sauvegarde est à jour. erased : le stockage n'existait plus juste avant.
+  const backupSignatures = Object.create(null);
+  const backupWrites = Object.create(null); // écriture en cours, par bibliothèque
 
-  function writeBackup(hass, path, templates, always) {
+  function writeBackup(hass, path, templates, changed, erased) {
     if (!isAdmin(hass) || !hass.callWS) return;
-    const count = Object.keys(templates).length;
-    if (!count && !always) return; // ne pas écraser une sauvegarde par un stockage vide
+    if (!Object.keys(templates).length && !changed) return; // ne pas écraser une sauvegarde par un stockage vide
     const signature = JSON.stringify(templates);
     if (backupSignatures[path] === signature) return;
     backupSignatures[path] = signature;
-    hass
-      .callWS({
-        type: "frontend/set_user_data",
-        key: BACKUP_KEY + path,
-        value: { path: path, saved_at: new Date().toISOString(), templates: clone(templates) }
+    backupWrites[path] = readBackup(hass, path)
+      .then(function (saved) {
+        if (backupSignatures[path] !== signature) return null; // templates modifiés pendant la lecture
+        const missing = Object.keys(saved.templates).filter(function (name) {
+          return !hasVar(templates, name);
+        });
+        // page ouverte, plus aucun des templates sauvegardés : le stockage a été perdu, puis
+        // réutilisé par un autre administrateur
+        const replaced = !changed && missing.length > 1 && missing.length === Object.keys(saved.templates).length;
+        const lost = missing.filter(function (name) {
+          return erased || replaced || saved.lost.indexOf(name) !== -1;
+        });
+        const kept = clone(templates);
+        lost.forEach(function (name) {
+          kept[name] = saved.templates[name];
+        });
+        if (sameConfig(saved.templates, kept) && saved.lost.length === lost.length) return null; // déjà à jour
+        return setBackup(hass, path, kept, lost);
       })
       .catch(function (e) {
         delete backupSignatures[path];
@@ -1347,30 +1799,55 @@
       });
   }
 
-  function readBackup(hass, path) {
-    return hass.callWS({ type: "frontend/get_user_data", key: BACKUP_KEY + path }).then(
-      function (result) {
-        const value = result && result.value;
-        return isObject(value) && isObject(value.templates) && Object.keys(value.templates).length ? value : null;
-      },
-      function () {
-        return null;
-      }
-    );
+  function setBackup(hass, path, templates, lost) {
+    const value = { path: path, saved_at: new Date().toISOString(), templates: templates };
+    if (lost.length) value.lost = lost;
+    return hass.callWS({ type: "frontend/set_user_data", key: BACKUP_KEY + path, value: value });
   }
 
-  // Demande confirmation avant de supprimer un dashboard qui stocke des templates.
-  // Ne protège que les suppressions faites dans un onglet où le plugin est chargé.
-  const guardBypass = {};
+  function readBackup(hass, path) {
+    return hass.callWS({ type: "frontend/get_user_data", key: BACKUP_KEY + path }).then(function (result) {
+      const value = result && isObject(result.value) ? result.value : {};
+      const lost = Array.isArray(value.lost) ? value.lost : [];
+      return Object.assign({}, value, { templates: listToObject(value.templates), lost: lost });
+    });
+  }
 
-  function installDeleteGuard(hass) {
+  // Messages de Home Assistant arrêtés avant l'envoi, dans un onglet où le plugin est chargé :
+  // - suppression d'un dashboard qui stocke des templates : confirmation demandée ;
+  // - enregistrement d'une carte : retenu, puis complété (cardSaves, voir saveOnDashboard) ;
+  // - autre enregistrement d'un dashboard, sauf les nôtres (ownSave) : voir upToDate ;
+  // - dashboard seulement montré dans la page (onlyShown) : rien n'est envoyé.
+  const guardBypass = {};
+  const cardSaves = []; // cartes à enregistrer, la dernière demandée en premier : (message, send) => promesse, ou null
+  const heldSaves = new Set(); // cartes dont le message est retenu, prévenues des autres enregistrements : (config, dashboard)
+  let ownSave = false;
+  let onlyShown = false;
+  const dashboardSaves = new Map(); // nombre d'enregistrements faits par cette page, par dashboard (voir readNow)
+
+  function installGuard(hass) {
     const conn = hass && hass.connection;
     if (!conn || conn.__declutterPlusGuard || typeof conn.sendMessagePromise !== "function") return;
     conn.__declutterPlusGuard = true;
     const original = conn.sendMessagePromise;
     conn.sendMessagePromise = function (message) {
       const args = arguments;
-      if (!message || message.type !== "lovelace/dashboards/delete") return original.apply(conn, args);
+      const type = message && message.type;
+      if (type === "lovelace/config/save" && onlyShown) return Promise.resolve(null);
+      if (type === "lovelace/config/save") {
+        const path = message.url_path || DEFAULT_DASHBOARD;
+        const send = function () {
+          dashboardSaves.set(path, (dashboardSaves.get(path) || 0) + 1);
+          return original.apply(conn, args);
+        };
+        if (ownSave) return send();
+        const held = cardSaves.reduce((found, hold) => found || hold(message, send), null);
+        if (held) return held;
+        const config = upToDate(message.config, path);
+        heldSaves.forEach((see) => see(config, path));
+        return config === message.config ? send() : saveDashboard(hass, message.url_path, config, message.config);
+      }
+      if (type !== "lovelace/dashboards/delete") return original.apply(conn, args);
       if (guardBypass[message.dashboard_id]) {
         delete guardBypass[message.dashboard_id];
         return original.apply(conn, args);
@@ -1385,7 +1862,7 @@
           if (!dash) return null;
           return original.call(conn, { type: "lovelace/config", url_path: dash.url_path }).then(
             function (config) {
-              return Object.keys(listToObject(config && config[TEMPLATES_KEY])).length;
+              return Object.keys(ownTemplates(config)).length;
             },
             function () {
               return 0;
@@ -1409,6 +1886,12 @@
     return isObject(value) && isObject(value.templates) ? listToObject(value.templates) : null;
   }
 
+  // Numéros des dernières écritures (voir saveShared)
+  function readWrites(result) {
+    const value = result && result.value;
+    return isObject(value) && Array.isArray(value.writes) ? value.writes : [];
+  }
+
   // Lecture impossible (connexion coupée…) : les templates déjà connus sont gardés,
   // entry.error est renseigné et tout est relu au prochain appel ou dès que
   // l'abonnement répond de nouveau.
@@ -1421,6 +1904,7 @@
       .callWS({ type: "frontend/get_system_data", key: systemKey(path) })
       .then(function (result) {
         const templates = readSystemTemplates(result);
+        entry.writes = readWrites(result);
         if (!templates) return readLegacyDashboard(hass, entry);
         entry.templates = templates;
         entry.legacy = false;
@@ -1444,6 +1928,36 @@
       });
     entry.promise = promise;
     return promise;
+  }
+
+  // Bibliothèque relue, au besoin après une coupure ; rejetée si c'est impossible
+  function freshLibrary(hass, path) {
+    return retry(hass, function () {
+      return loadLibrary(hass, path, true).then(function (entry) {
+        if (entry.error) throw entry.error;
+        return entry;
+      });
+    });
+  }
+
+  // Charge ces bibliothèques, puis celles que nomment leurs templates. Résout leur liste.
+  function loadLibraries(hass, paths) {
+    const found = new Set(paths);
+    const load = function (done) {
+      const next = Array.from(found).slice(done.length);
+      if (!next.length) return done;
+      return Promise.all(
+        next.map(function (path) {
+          return loadLibrary(hass, path);
+        })
+      ).then(function (entries) {
+        entries.forEach(function (entry) {
+          addLibraries(entry.templates, found);
+        });
+        return load(done.concat(entries));
+      });
+    };
+    return Promise.resolve(load([]));
   }
 
   function subscribeLibrary(hass, entry) {
@@ -1490,7 +2004,7 @@
   // (copyLegacyToSystem), à la demande de l'utilisateur.
   function readLegacyDashboard(hass, entry) {
     return readDashboard(hass, entry.path).then(function (config) {
-      entry.templates = listToObject(isObject(config) ? config[TEMPLATES_KEY] : null);
+      entry.templates = ownTemplates(config);
       entry.legacy = Object.keys(entry.templates).length > 0;
     });
   }
@@ -1504,72 +2018,167 @@
     });
   }
 
-  // mutate(templates) modifie l'objet reçu et peut renvoyer une promesse à attendre.
+  // La même, relue par HA dans son stockage ; rejette si elle n'existe pas
+  function readStored(hass, path) {
+    return hass.callWS({ type: "lovelace/config", url_path: path, force: true });
+  }
+
+  // mutate(templates) modifie l'objet reçu et peut renvoyer une promesse à attendre. Résout les
+  // templates écrits, ou null si le dashboard a changé entre-temps : c'est à refaire.
   function saveLegacyDashboard(hass, path, mutate) {
-    return hass.callWS({ type: "lovelace/config", url_path: path, force: true }).then(function (config) {
-      const next = Object.assign({}, config);
-      next[TEMPLATES_KEY] = listToObject(next[TEMPLATES_KEY]);
-      return Promise.resolve(mutate(next[TEMPLATES_KEY]))
-        .then(function () {
-          return hass.callWS({ type: "lovelace/config/save", url_path: path, config: next });
-        })
-        .then(function () {
-          return next[TEMPLATES_KEY];
+    const read = function () {
+      return readNow(hass, path, readStored);
+    };
+    return read().then(function (config) {
+      const before = ownTemplates(config);
+      const templates = clone(before);
+      // les templates changés ici sont, dans le dashboard, ceux de version
+      const isIn = function (dashboard, version) {
+        const stored = ownTemplates(dashboard);
+        return Object.keys(Object.assign({}, before, templates)).every(function (name) {
+          return sameConfig(before[name], templates[name]) || sameConfig(stored[name], version[name]);
         });
+      };
+      const check = function () {
+        return readDashboard(hass, path).then(function (now) {
+          if (isIn(now, templates)) return true;
+          if (isIn(now, before)) return false;
+          throw new Error("changed meanwhile"); // par quelqu'un d'autre : avant ou après nous ?
+        });
+      };
+      const write = function (now) {
+        if (!sameConfig(now, config)) return null;
+        const change = function (dashboard) {
+          dashboard[TEMPLATES_KEY] = templates;
+        };
+        return saveOwnTemplates(hass, path, config, change)
+          .catch(function (e) {
+            return wasWritten(hass, e, check).then(function (written) {
+              if (!written) throw e;
+            });
+          })
+          .then(function () {
+            if (isShownDashboard(path)) refreshCards();
+            return templates;
+          });
+      };
+      return Promise.resolve(mutate(templates)).then(read).then(write);
     });
   }
 
   // Migration 1.x : copie vers les données système, vérification par relecture,
   // puis suppression de l'ancien dashboard caché seulement si la copie est identique.
-  // Déjà faite ailleurs (autre onglet, autre administrateur) : rien n'est écrit.
-  // Résout { count, outcome }.
+  // Copie déjà faite, mais templates encore dans l'ancien dashboard (déplacement interrompu) : le
+  // terminer ; ses versions qui en diffèrent vont dans la corbeille.
+  // Résout { count, outcome } : « deleted » ou « cleaned » (voir removeOldStorage), « kept » (rien
+  // retiré), « already » (déjà déplacés), « gone » (plus de template nulle part).
   function copyLegacyToSystem(hass, path) {
-    let templates = {};
-    let config = null;
-    const copy = function () {
+    let count = 0;
+    const read = function () {
+      return hass.callWS({ type: "frontend/get_system_data", key: systemKey(path) }).then(readSystemTemplates);
+    };
+    const copy = function (templates) {
       return hass
         .callWS({ type: "frontend/set_system_data", key: systemKey(path), value: { version: 1, templates: templates } })
-        .then(function () {
-          return hass.callWS({ type: "frontend/get_system_data", key: systemKey(path) });
-        })
-        .then(function (result) {
-          const copied = readSystemTemplates(result);
-          const verified = !!copied && JSON.stringify(copied) === JSON.stringify(templates);
-          if (!verified) return "kept";
-          return removeOldStorage(hass, path, config).catch(function (e) {
-            console.warn("[declutter-plus] old storage not removed", e);
-            return "kept";
-          });
+        .then(read)
+        .then(function (copied) {
+          return !!copied && JSON.stringify(copied) === JSON.stringify(templates);
         });
     };
-    return hass
-      .callWS({ type: "frontend/get_system_data", key: systemKey(path) })
-      .then(function (result) {
-        if (readSystemTemplates(result)) return "already";
-        return readDashboard(hass, path).then(function (dashboard) {
-          config = isObject(dashboard) ? dashboard : null;
-          templates = listToObject(config ? config[TEMPLATES_KEY] : null);
-          return Object.keys(templates).length ? copy() : "already";
+    const keepOthers = function (old, templates) {
+      const others = Object.keys(old).filter(function (name) {
+        return !sameConfig(old[name], templates[name]);
+      });
+      const items = others.map(function (name) {
+        return trashItem(path, name, old[name], hasVar(templates, name) ? "modified" : "deleted");
+      });
+      return addToTrash(hass, items, true).then(function () {
+        return true;
+      });
+    };
+    // réponse perdue : l'ancien stockage a peut-être été retiré quand même
+    const removed = function (error) {
+      let now = null;
+      const check = function () {
+        return readDashboard(hass, path).then(function (config) {
+          now = config;
+          return !Object.keys(ownTemplates(config)).length;
+        });
+      };
+      return Promise.resolve()
+        .then(function () {
+          return wasWritten(hass, error, check);
+        })
+        .then(function (done) {
+          if (!done) throw error;
+          return now ? "cleaned" : "deleted";
+        });
+    };
+    return Promise.all([read(), readDashboard(hass, path), loadLibraries(hass, [path])])
+      .then(function ([system, config]) {
+        const old = clone(ownTemplates(config));
+        if (path !== SHARED_DASHBOARD) nameLibrary(old, Object.keys(old), path, isInLibrary);
+        count = Object.keys(old).length;
+        if (!count) return system ? "already" : "gone";
+        return (system ? keepOthers(old, system) : copy(old)).then(function (safe) {
+          if (!safe) return "kept";
+          return removeOldStorage(hass, path, config)
+            .catch(removed)
+            .catch(function (e) {
+              console.warn("[declutter-plus] old storage not removed", e);
+              if (e && e.unsure) throw e;
+              return "kept";
+            });
         });
       })
       .then(function (outcome) {
         return loadLibrary(hass, path, true).then(function () {
-          return { count: Object.keys(templates).length, outcome: outcome };
+          return { count: count, outcome: outcome };
         });
       });
+  }
+
+  // Cette bibliothèque, autre que la principale, a-t-elle un template de ce nom (illisible : peut-être) ?
+  // Un template 1.x d'un dashboard s'affiche aussi ailleurs : une carte qu'il contient et qui nomme une
+  // telle bibliothèque la garde.
+  function isInLibrary(library, name) {
+    if (!library || library === SHARED_DASHBOARD) return false;
+    const entry = libraryEntry(library);
+    return !!entry.error || hasVar(entry.templates, name);
+  }
+
+  // Templates 1.x d'un dashboard, maintenant dans la bibliothèque path : ses cartes les affichaient
+  // quelle que soit celle qu'elles nomment, elles doivent nommer celle-ci, sauf celles qui gardent la
+  // leur : stays(library, name). Change root ; renvoie le nombre de cartes changées.
+  function nameLibrary(root, names, path, stays) {
+    let count = 0;
+    walkDashboard(root, function (node) {
+      if (isTemplateCard(node) && nameCard(node, names, path, stays)) count++;
+    });
+    return count;
+  }
+
+  function nameCard(card, names, path, stays) {
+    const library = card.library || SHARED_DASHBOARD;
+    if (names.indexOf(card.template) === -1 || library === path || (stays && stays(library, card.template))) return false;
+    if (path === SHARED_DASHBOARD) delete card.library;
+    else card.library = path;
+    return true;
   }
 
   // `library` peut viser un dashboard ordinaire : le dashboard n'est supprimé que
   // s'il est sûrement celui créé par la 1.x ; dans tous les autres cas (doute,
   // dashboard introuvable dans la liste), seule la clé des templates est retirée.
-  // Résout "deleted" ou "cleaned".
+  // Résout "deleted", "cleaned", ou "kept" si ses templates (config) ont changé pendant la copie.
   function removeOldStorage(hass, path, config) {
-    return hass.callWS({ type: "lovelace/dashboards/list" }).then(function (list) {
+    return Promise.all([hass.callWS({ type: "lovelace/dashboards/list" }), readDashboard(hass, path)]).then(function ([list, now]) {
+      if (!now) return "deleted";
+      if (!sameConfig(ownTemplates(now), ownTemplates(config))) return "kept";
       const dash = (Array.isArray(list) ? list : []).find(function (d) {
         return d.url_path === path;
       });
-      if (dash && dash.show_in_sidebar === false && isOwnStorageDashboard(config)) {
-        // suppression voulue : la confirmation de installDeleteGuard ne s'applique pas
+      if (dash && dash.show_in_sidebar === false && isOwnStorageDashboard(now)) {
+        // suppression voulue : la confirmation de installGuard ne s'applique pas
         guardBypass[dash.id] = true;
         return hass.callWS({ type: "lovelace/dashboards/delete", dashboard_id: dash.id }).then(function () {
           return "deleted";
@@ -1591,7 +2200,7 @@
       return k !== "views" && k !== TEMPLATES_KEY;
     });
     if (keys.length || !Array.isArray(config.views) || config.views.length > 1) return false;
-    const names = Object.keys(listToObject(config[TEMPLATES_KEY]));
+    const names = Object.keys(ownTemplates(config));
     const generated = function (card) {
       if (!isObject(card)) return false;
       if (card.type === "markdown") return true;
@@ -1614,61 +2223,159 @@
     });
   }
 
+  // Ancien stockage 1.x de la bibliothèque principale, et non un dashboard de l'utilisateur
+  function isOldStorage(path, config) {
+    return path === SHARED_DASHBOARD && isOwnStorageDashboard(config);
+  }
+
   // Retire uniquement la clé des templates 1.x d'un dashboard (vues conservées).
   function removeTemplatesKey(hass, path) {
-    return hass.callWS({ type: "lovelace/config", url_path: path, force: true }).then(function (config) {
+    return readNow(hass, path, readStored).then(function (config) {
       if (!isObject(config) || !(TEMPLATES_KEY in config)) return null;
-      const next = Object.assign({}, config);
-      delete next[TEMPLATES_KEY];
-      return hass.callWS({ type: "lovelace/config/save", url_path: path, config: next });
+      const names = Object.keys(ownTemplates(config));
+      const library = path === SHARED_DASHBOARD ? null : path;
+      return saveOwnTemplates(hass, path, config, (next) => dropLocalTemplates(next, names, library)).then(function () {
+        if (library) followMove(path, names, library);
+      });
     });
   }
 
   // Relit les templates frais et n'écrit que la clé de la bibliothèque. Les templates
   // retirés ou remplacés sont d'abord mis dans la corbeille : si elle ne peut pas être
   // lue ou écrite, rien n'est modifié. opts :
-  // - noTrash : noms à ne pas y mettre (ancien nom d'un renommage) ;
-  // - trash : versions à y mettre en plus ;
+  // - noTrash : noms à ne pas y mettre (renommage) ;
+  // - trash : versions à y mettre en plus, sauf si elles sont identiques ;
+  // - renamed : versions d'avant d'un template renommé, à y mettre aussi ;
   // - always : garder chaque version remplacée (import, restauration), même si une
-  //   autre l'a été dans la même session d'édition.
+  //   autre l'a été dans la même session d'édition ;
+  // - batch : opération à laquelle elles appartiennent, si ce n'est pas une nouvelle ;
+  // - dashboard : écrire dans ce dashboard (1.x) même s'il n'a plus aucun template ;
+  // - ids : numéros des écritures déjà envoyées pour cette modification, complétés ici.
+  // mutate(templates, written) peut les compléter, ou lever une exception pour ne rien écrire ;
+  // written : l'une de ces écritures avait été faite. Elle peut être rejouée :
+  // HA remplace toute la valeur sans vérifier qu'elle n'a pas changé depuis sa lecture, et une
+  // connexion coupée ne dit pas si l'écriture a été faite. Chaque écriture laisse donc son numéro
+  // avec les templates (writes) : s'il n'y est pas, elle est refaite sur la version actuelle.
   function saveShared(hass, path, mutate, opts) {
     const key = systemKey(path);
     const entry = libraryEntry(path);
     const options = opts || {};
-    const change = function (templates) {
-      const before = clone(templates);
-      mutate(templates);
-      const items = (options.trash || []).concat(trashDiff(before, templates, options.noTrash || [], path));
-      return addToTrash(hass, items, options.always);
+    const ids = options.ids || [];
+    const read = function () {
+      return hass.callWS({ type: "frontend/get_system_data", key: key });
     };
-    return hass
-      .callWS({ type: "frontend/get_system_data", key: key })
-      .then(function (result) {
-        const system = readSystemTemplates(result);
-        // pas encore déplacés (1.x) : on continue d'écrire dans l'ancien dashboard
-        if (!system && entry.legacy) return saveLegacyDashboard(hass, path, change);
-        const templates = system || clone(entry.templates);
-        return change(templates)
-          .then(function () {
-            return hass.callWS({ type: "frontend/set_system_data", key: key, value: { version: 1, templates: templates } });
-          })
-          .then(function () {
-            return templates;
-          });
-      })
-      .then(function (templates) {
-        writeBackup(hass, path, templates, true);
-        return loadLibrary(hass, path, true);
+    const change = function (templates, result) {
+      const before = clone(templates);
+      const writes = readWrites(result);
+      const written = ids.some(function (id) {
+        return writes.indexOf(id) !== -1;
       });
+      mutate(templates, written);
+      const extra = (options.trash || []).concat(options.renamed || []).filter(function (item) {
+        return JSON.stringify(item.raw) !== JSON.stringify(templates[item.name]);
+      });
+      return addToTrash(hass, trashDiff(before, templates, options.noTrash || [], path), options.always, options.batch, extra);
+    };
+    // Écrit les templates lus dans result, une fois modifiés. Résout false si c'est à refaire.
+    const write = function (templates, result, erased) {
+      const id = randomId();
+      const isIn = function (writes) {
+        return writes.indexOf(id) !== -1;
+      };
+      return change(templates, result)
+        .then(read)
+        .then(function (now) {
+          if (!sameConfig(now, result)) return false; // un autre onglet vient d'écrire
+          ids.push(id);
+          const value = { version: 1, templates: templates, writes: readWrites(now).concat(id).slice(-WRITES_KEPT) };
+          return hass.callWS({ type: "frontend/set_system_data", key: key, value: value }).then(
+            function () {
+              return true;
+            },
+            function (e) {
+              return wasWritten(hass, e, function () {
+                return read().then(readWrites).then(isIn);
+              });
+            }
+          );
+        })
+        .then(function (written) {
+          if (!written) return false;
+          writeBackup(hass, path, templates, true, erased);
+          return loadLibrary(hass, path, true).then(function () {
+            // écrasée par un autre onglet ? impossible à dire s'il a une version sans numéros
+            return !!entry.error || !entry.writes.length || isIn(entry.writes);
+          });
+        });
+    };
+    const attempt = function (left) {
+      return read()
+        .then(function (result) {
+          const system = readSystemTemplates(result);
+          if (system) return write(clone(system), result, false);
+          // templates 1.x pas encore déplacés : on continue d'écrire dans l'ancien dashboard. S'il
+          // est illisible, rien n'est écrit : des données système masqueraient ses templates.
+          return readDashboard(hass, path).then(function (config) {
+            const stored = Object.keys(ownTemplates(config)).length > 0 || (!!options.dashboard && isObject(config));
+            if (!stored) return write(clone(entry.templates), result, true);
+            return saveLegacyDashboard(hass, path, change).then(function (templates) {
+              if (!templates) return false;
+              writeBackup(hass, path, templates, true);
+              return loadLibrary(hass, path, true);
+            });
+          });
+        })
+        .then(
+          function (done) {
+            if (done) return entry;
+            if (left > 1) return attempt(left - 1);
+            throw readableError(t(resolveLang(hass), "notSaved"));
+          },
+          function (e) {
+            // coupée avant l'écriture : la faire au retour de la connexion
+            if (left < 2 || !isConnectionLost(e) || e.unsure) throw e;
+            return connectionBack(hass).then(function (back) {
+              if (!back) throw e;
+              return attempt(left - 1);
+            });
+          }
+        );
+    };
+    return attempt(SAVE_ATTEMPTS);
+  }
+
+  // Essais successifs d'une même modification : versions { nom: { before: version remplacée, sent:
+  // contenus envoyés } } et ids, numéros des écritures (voir saveShared).
+  function newTries() {
+    return { versions: {}, ids: [] };
+  }
+
+  // Version stockée d'un template, telle que la voit un brouillon déjà envoyé une fois : si l'on ne
+  // sait pas ce qu'est devenue l'écriture (connexion coupée), retrouver notre propre contenu n'est
+  // pas une modification faite ailleurs.
+  function versionSeen(tries, name, stored) {
+    const own = ownValue(tries.versions, name);
+    return own && own.sent.indexOf(JSON.stringify(stored)) !== -1 ? own.before : stored;
   }
 
   // ---------------------------------------------------------------------------
   // Corbeille (données système, commune aux administrateurs) : derniers templates
   // supprimés et versions remplacées, restaurables depuis la gestion.
-  // Élément : { id, batch, name, library, raw, reason, at[, always] }
+  // Élément : { id, batch, name, library, raw, reason, at[, always][, dashboard] }. dashboard : celui
+  // d'où un template 1.x a été supprimé.
 
   function trashItem(path, name, raw, reason) {
     return { name: name, library: path, raw: clone(raw), reason: reason, at: new Date().toISOString() };
+  }
+
+  // Dashboard où remettre un template 1.x qui en a été supprimé. null : il n'existe plus, ou ses
+  // templates ont été déplacés depuis dans le stockage système.
+  function trashHome(hass, item) {
+    if (!item.dashboard) return Promise.resolve(null);
+    const system = hass.callWS({ type: "frontend/get_system_data", key: systemKey(item.dashboard) });
+    return Promise.all([system, readDashboard(hass, item.dashboard)]).then(function ([result, config]) {
+      return !readSystemTemplates(result) && isObject(config) ? item.dashboard : null;
+    });
   }
 
   function trashDiff(before, after, noTrash, path) {
@@ -1683,7 +2390,10 @@
 
   // library est absent des éléments les plus anciens
   function sameTemplate(a, b) {
-    return a.name === b.name && (a.library || SHARED_DASHBOARD) === (b.library || SHARED_DASHBOARD);
+    const place = function (item) {
+      return item.dashboard || item.library || SHARED_DASHBOARD;
+    };
+    return a.name === b.name && place(a) === place(b);
   }
 
   function readTrash(hass) {
@@ -1693,16 +2403,28 @@
     });
   }
 
-  // Garde les TRASH_MAX dernières opérations (toujours la dernière en entier), dans la
-  // limite de taille d'un message.
+  // Opération à laquelle appartient un élément
+  function trashBatch(item) {
+    return item.batch || item.id;
+  }
+
+  // Garde les TRASH_MAX dernières opérations, dans la limite de taille d'un message ; toujours la
+  // dernière en entier, où que soient ses éléments.
   function writeTrash(hass, items) {
     const batches = [];
-    let size = 0;
+    const isLast = function (item) {
+      return trashBatch(item) === trashBatch(items[0]);
+    };
+    const weigh = function (sum, item) {
+      return sum + JSON.stringify(item).length;
+    };
+    let size = items.filter(isLast).reduce(weigh, 0);
     const kept = items.filter(function (item) {
-      const batch = item.batch || item.id;
+      const batch = trashBatch(item);
       if (batches.indexOf(batch) === -1) batches.push(batch);
-      size += JSON.stringify(item).length;
-      return batches.length === 1 || (batches.length <= TRASH_MAX && size <= TRASH_MAX_CHARS);
+      if (isLast(item)) return true;
+      size = weigh(size, item);
+      return batches.length <= TRASH_MAX && size <= TRASH_MAX_CHARS;
     });
     return hass.callWS({ type: "frontend/set_system_data", key: TRASH_KEY, value: { version: 1, items: kept } });
   }
@@ -1714,20 +2436,22 @@
   // Relit la corbeille fraîche puis ajoute en tête. Une version remplacée n'est gardée
   // qu'une fois par session d'édition : celle d'avant les modifications. Une version
   // déjà en tête pour ce template (nouvel essai après un échec) n'est pas répétée.
-  // Rejette avec trashFailed si la corbeille n'a pas pu être lue ou écrite.
-  function addToTrash(hass, added, always) {
-    if (!added.length) return Promise.resolve();
+  // Rejette avec trashFailed si la corbeille n'a pas pu être lue ou écrite. always, sameBatch :
+  // voir saveShared ; others : versions d'un autre endroit ou d'un autre nom, toujours gardées.
+  function addToTrash(hass, added, always, sameBatch, others) {
+    const all = (others || []).concat(added);
+    if (!all.length) return Promise.resolve();
     return readTrash(hass)
       .then(function (items) {
-        const batch = randomId();
-        const fresh = added.filter(function (item) {
+        const batch = sameBatch || randomId();
+        const fresh = all.filter(function (item) {
           const last = items.find(function (x) {
             return sameTemplate(x, item);
           });
           const recent = last && Math.abs(Date.now() - Date.parse(last.at)) < TRASH_SESSION_MS;
           if (!recent) return true;
           if (last.reason === item.reason && JSON.stringify(last.raw) === JSON.stringify(item.raw)) return false;
-          return always || item.reason !== "modified" || last.reason !== "modified" || !!last.always;
+          return always || added.indexOf(item) === -1 || item.reason !== "modified" || last.reason !== "modified" || !!last.always;
         });
         if (!fresh.length) return null;
         return writeTrash(
@@ -1740,7 +2464,7 @@
         );
       })
       .catch(function (e) {
-        throw Object.assign(new Error(errorMessage(e)), { trashFailed: true });
+        throw Object.assign(new Error(errorMessage(e)), { trashFailed: true, code: isConnectionLost(e) ? ERR_CONNECTION_LOST : undefined });
       });
   }
 
@@ -1755,16 +2479,552 @@
     });
   }
 
-  // Remplace, en place, le nom de template des cartes Declutter Plus de cette
-  // bibliothèque. Les cartes decluttering-card ne sont jamais touchées.
-  function renameTemplateRefs(root, oldName, newName, path) {
+  function sameDashboard(a, b) {
+    return (a || DEFAULT_DASHBOARD) === (b || DEFAULT_DASHBOARD);
+  }
+
+  // Adresse d'un dashboard, d'après l'objet lovelace de HA ; null : inconnue
+  function dashboardPath(lovelace) {
+    return lovelace && lovelace.urlPath !== undefined ? lovelace.urlPath || DEFAULT_DASHBOARD : null;
+  }
+
+  // dashboard : voir dashboardPath
+  function isDashboard(path, dashboard) {
+    return dashboard === (path || DEFAULT_DASHBOARD);
+  }
+
+  // Dashboard affiché par la page
+  function isShownDashboard(path) {
+    return isDashboard(path, dashboardPath(findLovelace(null)));
+  }
+
+  // Templates 1.x d'un dashboard : ses cartes affichent ceux-là, même si le stockage système en a
+  // du même nom.
+  function ownTemplates(config) {
+    return listToObject(isObject(config) ? config[TEMPLATES_KEY] : null);
+  }
+
+  // Dashboard tel que Home Assistant le montre (normalize-lovelace-config.ts) : l'ancien titre d'une section y
+  // est devenu une carte, et les badges vides n'y sont plus. Le serveur garde l'ancienne forme jusqu'à
+  // l'enregistrement suivant. full : comme HA 2026.11 et plus, qui retire tout ce qui est vide et donne un type
+  // à chaque badge.
+  function asPage(config, full) {
+    const change = function (x, key, item) {
+      if (Array.isArray(x[key])) x[key] = (full || key === "badges" ? x[key].filter(Boolean) : x[key]).map(item || ((y) => y));
+    };
+    const badge = function (x) {
+      if (!full) return x;
+      return Object.assign({ type: "entity" }, typeof x === "string" ? { entity: x, show_name: true } : x);
+    };
+    const section = function (x) {
+      if (!isObject(x)) return x;
+      const next = Object.assign({}, x);
+      const isStrategy = "strategy" in x;
+      if (x.title) {
+        if (!isStrategy) next.cards = [{ type: "heading", heading: x.title }].concat(x.cards || []);
+        delete next.title;
+      }
+      if (full && !isStrategy) {
+        change(next, "cards");
+        change(next, "sections", section);
+      }
+      return next;
+    };
+    const view = function (x) {
+      if (!isObject(x) || "strategy" in x) return x;
+      const next = Object.assign({}, x);
+      change(next, "badges", badge);
+      change(next, "cards");
+      change(next, "sections", section);
+      return next;
+    };
+    if (!isObject(config) || "strategy" in config) return config;
+    const next = Object.assign({}, config);
+    change(next, "views", view);
+    return next;
+  }
+
+  // La page montre-t-elle ces deux versions d'un dashboard de la même façon ?
+  function isSamePage(a, b) {
+    return sameConfig(asPage(a, true), asPage(b, true));
+  }
+
+  // Enregistrement fait par le plugin (send) : installGuard l'envoie tel quel
+  function sendOwn(send) {
+    ownSave = true;
+    try {
+      return Promise.resolve(send());
+    } finally {
+      ownSave = false;
+    }
+  }
+
+  // Montre une version du dashboard dans la page, sans l'enregistrer (installGuard)
+  function showOnPage(page, config) {
+    onlyShown = true;
+    try {
+      Promise.resolve(page.saveConfig(config)).catch(function () {});
+    } finally {
+      onlyShown = false;
+    }
+  }
+
+  // HA relit le dashboard au retour de la connexion : lue juste avant un enregistrement (sent, celui de
+  // config, qui vient de partir), la version d'avant (before) peut revenir dans la page, qui la réécrirait plus
+  // tard. Enregistrée depuis, elle est voulue (↶ de HA).
+  function refreshPage(sent, path, config, before) {
+    const dashboard = path || DEFAULT_DASHBOARD;
+    const saves = dashboardSaves.get(dashboard);
+    return sent.then(function () {
+      const page = isShownDashboard(path) && dashboardSaves.get(dashboard) === saves ? findLovelace(null) : null;
+      const now = page && (page.rawConfig || page.config);
+      const isOld = now && isSamePage(now, before) && !isSamePage(now, config);
+      return isOld ? sendOwn(() => page.saveConfig(config)) : null;
+    });
+  }
+
+  // HA n'annonce pas ses propres enregistrements comme un changement fait ailleurs : le prochain changement
+  // du dashboard ouvert (opening) est-il le nôtre ?
+  function expectOwnChange(opening, isOwn) {
+    const root = opening.root && opening.root.getRootNode();
+    const panel = root && root.host;
+    if (panel && typeof panel._ignoreNextUpdateEvent === "boolean") panel._ignoreNextUpdateEvent = isOwn;
+  }
+
+  // Enregistre un dashboard, qui contenait before ; celui de la page par l'objet lovelace, dont la
+  // config en mémoire serait sinon périmée. opened : son objet lovelace, à donner s'il n'est peut-être
+  // plus affiché (HA garde en mémoire le dashboard par défaut).
+  function saveDashboard(hass, path, config, before, opened) {
+    const lovelace = opened || (isShownDashboard(path) ? findLovelace(null) : null);
+    const saved = lovelace
+      ? refreshPage(sendOwn(() => lovelace.saveConfig(config)), path, config, before)
+      : sendOwn(() => hass.callWS({ type: "lovelace/config/save", url_path: path, config: config }));
+    const recount = function () {
+      usageScan = null; // ses cartes ou ses templates ont changé
+    };
+    saved.then(recount, recount);
+    return saved;
+  }
+
+  // Change les templates 1.x d'un dashboard, qui contenait config : change(copie)
+  function saveOwnTemplates(hass, path, config, change) {
+    const next = clone(config);
+    change(next);
+    return saveDashboard(hass, path, next, config).then(function () {
+      ownChanges.push({ dashboard: path || DEFAULT_DASHBOARD, before: config[TEMPLATES_KEY], change: change });
+    });
+  }
+
+  // Config d'un dashboard, lue juste avant de le réécrire : relue si cette page l'a enregistré pendant la
+  // lecture (carte supprimée…). read : readDashboard, ou une autre façon de la lire
+  function readNow(hass, path, read) {
+    const dashboard = path || DEFAULT_DASHBOARD;
+    const saves = dashboardSaves.get(dashboard);
+    return (read || readDashboard)(hass, path).then(function (config) {
+      return dashboardSaves.get(dashboard) === saves ? config : readNow(hass, path, read);
+    });
+  }
+
+  // Même chose, une fois finies les écritures demandées par les éditeurs de cette page
+  function currentDashboard(hass, path) {
+    return writesDone()
+      .then(() => retry(hass, () => readNow(hass, path)))
+      .then((config) => (running.size ? currentDashboard(hass, path) : config));
+  }
+
+  // Templates renommés ou déplacés depuis cette page. Une autre extension peut garder en mémoire une version
+  // d'avant (pop-up de Bubble Card), et le serveur aussi, si un dashboard n'a pas pu être mis à jour.
+  // Chacun : move(carte, dashboard, inTemplate) change une carte qui utilisait ce template, et renvoie true.
+  const moves = [];
+  // Nombre de renommages et de déplacements déjà faits dans une version du dashboard que la page montrait au
+  // moment d'un autre. Un nom libéré peut être repris (C devient N, puis B devient C) : une version gardée en
+  // mémoire ne doit suivre que les suivants.
+  const movesIn = new WeakMap();
+  // Même nombre, quand une bibliothèque a pour la dernière fois reçu ou gardé ce nom (templateId) : une carte
+  // qui le porte a pu être créée depuis, et ne suit que les suivants, même si ce template est ensuite supprimé.
+  const movesSeen = Object.create(null);
+  // Templates 1.x changés dans un dashboard : { dashboard, before (ceux d'avant), change(config) }
+  let ownChanges = [];
+
+  function addMove(move) {
+    const page = findLovelace(null);
+    if (page && !movesIn.has(page.config)) movesIn.set(page.config, moves.length);
+    moves.push(move);
+  }
+
+  function countMoves(config) {
+    return movesIn.has(config) ? movesIn.get(config) : moves.length;
+  }
+
+  // Config où ces cartes ont suivi leur template (voir moves) ; la même s'il n'y en a aucune. isDue(carte, n°) :
+  // cette carte doit-elle suivre ce renommage ou ce déplacement ?
+  function applyMoves(config, dashboard, isDue) {
+    if (!moves.length || !isObject(config)) return config;
+    const next = clone(config);
     let count = 0;
-    walkConfig(root, function (node) {
-      if (!isTemplateCard(node) || node.template !== oldName || (node.library || SHARED_DASHBOARD) !== path) return;
-      node.template = newName;
-      count++;
+    walkDashboard(next, function (node, inTemplate) {
+      if (isTemplateCard(node)) count += moves.filter((move, i) => isDue(node, i) && move(node, dashboard, inTemplate)).length;
+    });
+    return count ? next : config;
+  }
+
+  // Version d'un dashboard gardée en mémoire, avec les renommages et les déplacements faits depuis (moved :
+  // voir countMoves)
+  function withMoves(config, dashboard, moved) {
+    return moves.length > (moved || 0) ? applyMoves(config, dashboard, (_card, i) => i >= (moved || 0)) : config;
+  }
+
+  // Config où les cartes qui ne trouvent plus leur template l'ont suivi. lovelace : le dashboard où elles
+  // sont, { config, urlPath }. session : celle de leur boîte d'édition, où un nouveau template peut porter
+  // l'ancien nom sans être encore écrit.
+  function followMoves(config, lovelace, session) {
+    return applyMoves(config, dashboardPath(lovelace), function (card, i) {
+      const id = templateId(card.library, card.template);
+      if (i < (movesSeen[id] || 0)) return false;
+      const entry = libraryEntry(card.library || SHARED_DASHBOARD);
+      const isKnown = !entry.loaded || !!entry.error || hasVar(allTemplates(entry, lovelace), card.template);
+      return !isKnown && !findCreation(session, id);
+    });
+  }
+
+  // Dashboard que Home Assistant va enregistrer depuis une boîte d'édition, avec ce qui a été changé ici
+  // depuis que cette version a été lue. Sans boîte (éditeur de configuration…), il est tel que voulu.
+  function upToDate(config, dashboard) {
+    if (!dialogConfig() || !isObject(config)) {
+      ownChanges = ownChanges.filter((x) => x.dashboard !== dashboard);
+      return config;
+    }
+    let next = config;
+    ownChanges.forEach(function (x) {
+      if (x.dashboard !== dashboard || !sameConfig(next[TEMPLATES_KEY], x.before)) return;
+      next = clone(next);
+      x.change(next);
+    });
+    return followMoves(next, { config: next, urlPath: dashboard });
+  }
+
+  // Dashboard où une boîte d'édition a été ouverte (objet lovelace de HA), à jour tant que la page
+  // l'affiche ; null : inconnu
+  function openedOn(opening) {
+    const shown = findLovelace(null);
+    if (!opening.lovelace || (shown && dashboardPath(shown) === dashboardPath(opening.lovelace))) {
+      opening.lovelace = shown;
+      opening.root = rootHost;
+    }
+    return opening.lovelace;
+  }
+
+  // Index, dans list, de l'élément qui était dans before en index : le même, peut-être déplacé (il
+  // peut y en avoir d'identiques). -1 s'il n'y est plus, ou si on ne sait pas lequel a été supprimé.
+  function sameIndex(list, before, index) {
+    const same = function (items) {
+      return Array.from(items.keys()).filter((i) => sameConfig(items[i], before[index]));
+    };
+    const old = same(before);
+    const now = same(list);
+    if (now.length === old.length) return now[old.indexOf(index)];
+    if (now.length > old.length) return now.sort((a, b) => Math.abs(a - index) - Math.abs(b - index))[0];
+    return list.length >= before.length && now.indexOf(index) !== -1 ? index : -1;
+  }
+
+  // Même chose pour une vue ou une section de la config base, qui a peut-être changé. Chacune est associée à
+  // celle qui lui ressemble le plus : identique, sinon même adresse et même titre, sinon des cartes en
+  // commun, sinon des cartes des mêmes types. Entièrement changée, elle est restée entre les mêmes voisines.
+  function followIndex(list, before, index, base) {
+    const found = before.map((_, i) => sameIndex(list, before, i));
+    const free = new Set(Array.from(list.keys()).filter((i) => isObject(list[i]) && found.indexOf(i) === -1 && !findConfigPath(base, list[i])));
+    const cardsOf = function (item) {
+      const lists = [item].concat(item.sections || []).map((x) => (isObject(x) && Array.isArray(x.cards) ? x.cards : []));
+      return [].concat(...lists).filter(isObject);
+    };
+    const inCommon = function (a, b, print) {
+      const others = cardsOf(b).map(print);
+      return cardsOf(a).filter(function (card) {
+        const i = others.indexOf(print(card));
+        return i !== -1 && others.splice(i, 1);
+      }).length;
+    };
+    const isNamed = (a, b) => a.path === b.path && a.title === b.title;
+    const likeness = function (a, b) {
+      if (isNamed(a, b) && (a.path || a.title)) return Infinity;
+      const kinds = isNamed(a, b) ? inCommon(a, b, (x) => JSON.stringify([x.type, x.template])) : 0;
+      return inCommon(a, b, (x) => JSON.stringify(x)) || kinds / (1 + Math.max(cardsOf(a).length, cardsOf(b).length));
+    };
+    const pairs = [];
+    before.forEach(function (item, i) {
+      if (found[i] !== -1 || !isObject(item)) return;
+      free.forEach(function (j) {
+        const like = likeness(item, list[j]);
+        if (like) pairs.push({ i: i, j: j, like: like });
+      });
+    });
+    pairs
+      .sort((a, b) => (a.like === b.like ? Math.abs(a.i - a.j) - Math.abs(b.i - b.j) : b.like - a.like))
+      .forEach(function ({ i, j }) {
+        if (found[i] === -1 && free.delete(j)) found[i] = j;
+      });
+    if (found[index] !== -1) return found[index];
+    let first = index;
+    while (first && found[first - 1] === -1) first--;
+    const from = first ? found[first - 1] : -1;
+    const to = found.slice(index).find((x) => x !== -1);
+    const between = Array.from(free).filter((i) => i > from && (to === undefined || i < to) && isNamed(list[i], before[index]));
+    return index - first < between.length ? between[index - first] : -1;
+  }
+
+  // Place, dans current, de la carte ou de la liste qui était en path dans base ; null : elle n'y est
+  // plus. Une carte qui a changé est celle qui est à sa place, du même type et du même template ;
+  // jamais si exact.
+  function followPlace(current, base, path, exact) {
+    const isChanged = function (now, before) {
+      return isObject(now) && isObject(before) && now.type === before.type && now.template === before.template && !findConfigPath(base, now);
+    };
+    const place = [];
+    for (let i = 0; i < path.length; i++) {
+      const list = getPath(current, place);
+      let key = path[i];
+      if (typeof key === "number") {
+        const before = getPath(base, path.slice(0, i));
+        if (!Array.isArray(list) || !Array.isArray(before) || before[key] === undefined) return null;
+        if (i < path.length - 1) key = followIndex(list, before, key, base);
+        else {
+          const found = sameIndex(list, before, key);
+          if (found !== -1 || exact || !isChanged(list[key], before[key])) key = found;
+        }
+        if (key === -1) return null;
+      }
+      place.push(key);
+    }
+    return place;
+  }
+
+  // Met la carte de la session dans le dashboard current. saved : celui que Home Assistant allait
+  // enregistrer, où il l'a mise en path, sa place à l'ouverture de la boîte (session.opened). Vues, sections
+  // et cartes ont pu être déplacées depuis, et la carte est peut-être déjà enregistrée (session.attempts) :
+  // essai précédent, ou autre enregistrement de Home Assistant. Une nouvelle va à la fin de sa section. null :
+  // elle n'est plus dans le dashboard.
+  function placeCard(session, current, saved, path, urlPath) {
+    const card = session.card;
+    const index = path[path.length - 1];
+    const isNew = session.isNew || getPath(session.opened, path) === undefined;
+    // Un template renommé ou déplacé depuis ne change pas la place des cartes. Si la version est plus ancienne
+    // que prévu (sélecteur ouvert avant la fin d'un renommage), tous les renommages y sont refaits.
+    const find = function (config, moved, at, exact) {
+      const dashboard = urlPath || DEFAULT_DASHBOARD;
+      return followPlace(current, withMoves(config, dashboard, moved), at, exact) || (moved ? followPlace(current, withMoves(config, dashboard, 0), at, exact) : null);
+    };
+    let place = session.attempts.reduceRight((found, x) => found || find(x.config, x.moved, x.path, true), null);
+    if (!place && !isNew) place = find(session.opened, session.moved, path);
+    let next = place && withPath(current, place, card);
+    if (!place && isNew) {
+      const list = find(session.opened, session.moved, path.slice(0, -1));
+      if (!list) return null;
+      const given = getPath(saved, path.slice(0, -1));
+      const held = getPath(current, list);
+      if (typeof index === "number") {
+        const cards = (held || []).slice();
+        const at = given && index < given.length - 1 ? Math.min(index, cards.length) : cards.length;
+        cards.splice(at, 0, card);
+        place = list.concat(at);
+        next = withPath(current, list, cards);
+      } else {
+        // en-tête ou pied de page d'une vue, qui n'avait pas de carte
+        place = list.concat(index);
+        next = withPath(current, list, Object.assign({}, given, held, { [index]: card }));
+      }
+    }
+    if (next) session.attempts.push({ config: next, path: place, moved: moves.length });
+    return next;
+  }
+
+  // Place de la carte, ou la fin de sa liste pour une carte dupliquée, si le dashboard config ne l'a plus ;
+  // null : il l'a encore, ou on ne la connaît pas
+  function lostPlace(session, config) {
+    const { place, opened, isNew, isPage } = session;
+    if (!place || !isPage) return null;
+    const at = isNew ? place.slice(0, -1) : place;
+    if (getPath(config, at) !== undefined) return null;
+    return isNew ? at.concat(getPath(opened, at).length) : place;
+  }
+
+  // Enregistrement de session.card par Home Assistant : save(carte). Il la met, à la place qu'elle avait,
+  // dans le dashboard qu'il a en mémoire ou dans celui de l'ouverture de la boîte : ce qui y a changé depuis
+  // serait perdu. Son message est donc retenu (installGuard) le temps de relire ce dashboard, et c'est cette
+  // version actuelle, avec la carte à sa place (placeCard), qui est enregistrée. Une carte après l'autre :
+  // chacune part de la version écrite par la précédente.
+  let lastCardSaved = Promise.resolve();
+
+  function saveOnDashboard(hass, session, save) {
+    const lang = resolveLang(hass);
+    const card = session.card;
+    const page = openedOn(session.opening);
+    const shown = page && page.config; // avant save : HA y met aussitôt la carte
+    const isPage = (urlPath) => !!page && sameDashboard(urlPath, page.urlPath);
+    let written = null;
+
+    // dite nouvelle par une autre extension, qui l'a seulement remplacée là où elle était
+    const isReplaced = function (path, saved) {
+      return sameConfig(path, session.place) && getPath(shown, path) !== undefined && sameConfig(withPath(shown, path, card), saved);
+    };
+    // nouvelle, ajoutée par une autre extension en même temps que sa section ou sa vue, ou dans une qui
+    // n'existait pas à l'ouverture de la boîte : c'est à elle de l'enregistrer
+    const isElsewhere = function (path, saved, current) {
+      if (!session.isNew && getPath(session.opened, path) !== undefined) return false;
+      return path.slice(0, -1).some(function (key, i) {
+        const size = (config) => (getPath(config, path.slice(0, i)) || []).length;
+        return typeof key === "number" && (key >= size(session.opened) || size(saved) > Math.max(size(shown), size(session.opened), size(current)));
+      });
+    };
+    const place = function (config, path, saved, urlPath) {
+      if (session.isNew && isPage(urlPath) && isReplaced(path, saved)) session.isNew = false;
+      return placeCard(session, config, saved, path, urlPath);
+    };
+    // Version du dashboard que la page montre ; null : ce n'est pas lui
+    const shownNow = function (urlPath) {
+      const now = isPage(urlPath) ? openedOn(session.opening) : null;
+      return now && (now.rawConfig || now.config);
+    };
+    // read : le dashboard, tel que le serveur l'a. send : envoie saved, la version de Home Assistant
+    const put = function (urlPath, read, path, saved, send) {
+      const current = followMoves(asPage(read), { config: read, urlPath: urlPath });
+      if (send && isElsewhere(path, saved, current)) return send();
+      const next = place(current, path, saved, urlPath);
+      if (!next) throw readableError(t(lang, "cardGone"));
+      const now = shownNow(urlPath);
+      if (!send || (now && !isSamePage(now, next))) return saveDashboard(hass, urlPath, next, read, now && openedOn(session.opening));
+      // la page montre déjà cette version
+      if (now) expectOwnChange(session.opening, true);
+      const sent = sendOwn(sameConfig(next, saved) ? send : () => hass.callWS({ type: "lovelace/config/save", url_path: urlPath, config: next }));
+      return refreshPage(sent, urlPath, next, read);
+    };
+    // Un enregistrement a échoué : HA remet la page comme elle était avant lui. Ce qui a été enregistré pendant
+    // l'attente y manquerait, et serait perdu au changement suivant.
+    const restore = function (urlPath) {
+      if (!isPage(urlPath)) return null;
+      return nextTurn()
+        .then(() => readNow(hass, urlPath))
+        .then(function (config) {
+          if (config && !isSamePage(shownNow(urlPath), config)) showOnPage(openedOn(session.opening), config);
+        })
+        .finally(() => expectOwnChange(session.opening, false));
+    };
+    // Lit le dashboard, puis write(config), qui l'enregistre
+    const start = function (urlPath, write) {
+      const run = function () {
+        const reading = currentDashboard(hass, urlPath).catch(function (e) {
+          throw new Error(errorText(lang, e)); // rien n'a été enregistré
+        });
+        return reading.then(write);
+      };
+      written = lastCardSaved.then(run);
+      lastCardSaved = written.catch(() => restore(urlPath)).catch(function () {});
+      return written;
+    };
+    // La page montre la carte aussitôt, et un autre enregistrement de HA pendant l'attente (boîte fermée par
+    // Annuler) l'envoie avec le reste. HA l'a peut-être mise dans une version d'avant, là où elle n'est plus, ou
+    // dans une page quittée depuis : la page montre alors la bonne version.
+    const show = function (urlPath, path, saved) {
+      const base = asPage(shown);
+      if (!shownNow(urlPath) || isElsewhere(path, saved, base)) return;
+      const next = place(base, path, saved, urlPath);
+      // sans comparer : la page ne donne la version de HA qu'à son prochain rendu
+      showOnPage(openedOn(session.opening), next || base);
+      if (!next) return;
+      // seulement montrée : la carte n'est dans le dashboard que si une autre version, partie depuis, la contient
+      let last = session.attempts.pop();
+      const see = function (config, dashboard) {
+        if (!isDashboard(urlPath, dashboard)) return;
+        const other = asPage(config);
+        const isRecent = followPlace(other, withMoves(last.config, dashboard, last.moved), last.path, true);
+        // ou un renommage n'est pas encore arrivé dans la page
+        const there = isRecent || followPlace(other, last.config, last.path, true);
+        if (there) session.attempts.push((last = { config: other, path: there, moved: isRecent ? moves.length : last.moved }));
+      };
+      const end = () => heldSaves.delete(see);
+      heldSaves.add(see);
+      written.then(end, end);
+    };
+    const stop = function () {
+      if (cardSaves.indexOf(hold) !== -1) cardSaves.splice(cardSaves.indexOf(hold), 1);
+    };
+    const hold = function (message, send) {
+      const urlPath = message.url_path;
+      const saved = asPage(message.config);
+      // 2026.10 et avant : la place n'existe plus dans la page, HA enregistre le dashboard sans la carte
+      const path = findConfigPath(saved, card, session.opened) || (isPage(urlPath) ? lostPlace(session, saved) : null);
+      // rien de changé : une nouvelle carte, dont la vue n'existe plus
+      const isGone = !path && isPage(urlPath) && sameConfig(saved, shown);
+      if (!path && !isGone) return null;
+      stop();
+      if (isGone) {
+        expectOwnChange(session.opening, false);
+        written = Promise.reject(readableError(t(lang, "cardGone")));
+      } else {
+        start(urlPath, (read) => (read ? put(urlPath, read, path, saved, send) : send()));
+        show(urlPath, path, saved);
+      }
+      return written;
+    };
+    if (session.opened) cardSaves.unshift(hold);
+    return new Promise(function (resolve) {
+      resolve(save(card));
+    })
+      .then(
+        // l'en-tête d'une vue n'attend pas la fin de son enregistrement
+        (result) => Promise.resolve(written).then(() => result),
+        function (e) {
+          if (written || !session.place || !page) throw e;
+          // 2026.11 et plus : HA refuse, son prochain enregistrement ne sera pas celui de la carte
+          stop();
+          return start(page.urlPath, function (read) {
+            const path = lostPlace(session, shown) || lostPlace(session, asPage(read));
+            if (!path) throw e;
+            return put(page.urlPath, read, path, null, null);
+          });
+        }
+      )
+      .catch(function (e) {
+        // HA n'affiche que le message de l'erreur ; celle d'une coupure n'en a pas
+        throw isConnectionLost(e) ? readableError(t(lang, "saveUnsure")) : e;
+      })
+      .finally(stop);
+  }
+
+  // Renommage d'un template : { path (bibliothèque), scope, from, to, dashboard (celui d'où il est
+  // demandé), legacy (bibliothèque 1.x, dans le dashboard path), nested (les autres templates de la
+  // bibliothèque ont suivi), others (dashboards qui en affichent un autre du même nom), home (voir renameOn) }.
+  function isRenamed(library, name, rename) {
+    return name === rename.from && (!!rename.home || (library || SHARED_DASHBOARD) === rename.path);
+  }
+
+  // Le même renommage, vu d'un dashboard. home : c'est lui qui contient le template (1.x, option
+  // `library`) ; ses propres cartes l'affichent, quelle que soit la bibliothèque qu'elles nomment.
+  function renameOn(dashboard, rename) {
+    return Object.assign({}, rename, { home: !!rename.legacy && isDashboard(rename.path, dashboard) });
+  }
+
+  // Remplace, en place, le nom de template des cartes Declutter Plus de cette
+  // bibliothèque. Les cartes decluttering-card ne sont jamais touchées. Renvoie leur nombre.
+  // isTemplate : root est un template, et non un dashboard ou une carte.
+  function renameTemplateRefs(root, rename, isTemplate) {
+    let count = 0;
+    walkDashboard(root, function (node, inTemplate) {
+      if (isTemplateCard(node) && renameCard(node, rename, isTemplate || inTemplate)) count++;
     });
     return count;
+  }
+
+  function renameCard(card, rename, inTemplate) {
+    if (!isRenamed(card.library, card.template, rename)) return false;
+    if (inTemplate && card.library !== rename.path && isInLibrary(card.library, card.template)) return false;
+    card.template = rename.to;
+    return true;
+  }
+
+  // Copie d'une config où le template a changé de nom ; la même si elle ne l'utilise pas
+  function renamedCopy(config, rename, isTemplate) {
+    const copy = clone(config);
+    return renameTemplateRefs(copy, rename, isTemplate) ? copy : config;
   }
 
   // Dashboards à parcourir : ceux de la liste, plus celui par défaut (null) s'il n'y
@@ -1781,98 +3041,148 @@
   }
 
   function dashboardName(hass, path, title) {
-    return title || path || haLabel(hass, "panel.overview", resolveLang(hass), "defaultDashboard");
+    return title || (path !== DEFAULT_DASHBOARD && path) || haLabel(hass, "panel.overview", resolveLang(hass), "defaultDashboard");
   }
 
-  // Renommage : met à jour les cartes des dashboards donnés (listDashboards). Le
-  // dashboard courant passe par l'objet lovelace et les configs tenues par la boîte
-  // d'édition (HA les enregistre telles quelles) ; les autres par lovelace/config/save.
-  // Un dashboard illisible ou refusé est signalé : ses cartes gardent l'ancien nom.
+  // Renommage : met à jour les cartes des dashboards donnés (listDashboards) qui affichent ce
+  // template. Celui d'un dashboard (scope « local » ou « legacy ») n'est affiché que sur
+  // celui-là ; celui du stockage système, pas sur les dashboards qui ont leur propre
+  // template 1.x du même nom (sauf l'ancien stockage, dont les templates s'affichent ailleurs).
+  // Toujours d'après la config du serveur : après une réponse perdue, celle de la page est périmée.
+  // Un dashboard illisible ou refusé est signalé, comme une carte dans decluttering_templates :
+  // l'ancien nom y reste.
   // Résout { cards, dashboards, failed, names }.
-  function renameCardsEverywhere(hass, dashboards, oldName, newName, path, lovelace, extraConfigs) {
+  function renameCardsEverywhere(hass, dashboards, rename) {
     const result = { cards: 0, dashboards: 0, failed: 0, names: [] };
-    const known = isLovelace(lovelace) && lovelace.urlPath !== undefined;
-    const renameExtras = function () {
-      extraConfigs.forEach(function (c) {
-        if (!isObject(c) || (lovelace && c === lovelace.config)) return;
-        try {
-          renameTemplateRefs(c, oldName, newName, path);
-        } catch (e) {}
-      });
+    const shared = rename.scope === SCOPE_SHARED;
+    const report = function (dash, suffix) {
+      result.failed++;
+      result.names.push(dashboardName(hass, dash.url_path, dash.title) + suffix);
     };
     const update = function (dash) {
-      const current = known && (dash.url_path || DEFAULT_DASHBOARD) === (lovelace.urlPath || DEFAULT_DASHBOARD);
-      return (current ? Promise.resolve(clone(lovelace.config)) : readDashboard(hass, dash.url_path))
-        .then(function (config) {
-          const count = renameTemplateRefs(config, oldName, newName, path);
-          if (current) renameExtras();
-          if (!count) return null;
-          const saved = current ? lovelace.saveConfig(config) : hass.callWS({ type: "lovelace/config/save", url_path: dash.url_path, config: config });
-          return Promise.resolve(saved).then(function () {
-            result.cards += count;
-            result.dashboards++;
+      let cards = 0;
+      const save = function () {
+        return readNow(hass, dash.url_path).then(function (config) {
+          if (!isObject(config)) return null;
+          if (shared && hasVar(ownTemplates(config), rename.from) && !isOldStorage(dash.url_path, config)) {
+            rename.others.push(dash.url_path || DEFAULT_DASHBOARD);
+            return null;
+          }
+          const before = clone(config);
+          const count = renameTemplateRefs(config, renameOn(dash.url_path || DEFAULT_DASHBOARD, rename));
+          // plus rien à renommer à un nouvel essai : le précédent avait abouti
+          cards = count || cards;
+          return Promise.resolve(count ? saveDashboard(hass, dash.url_path, config, before) : null).then(function () {
+            return config;
           });
+        });
+      };
+      return retry(hass, save)
+        .then(function (config) {
+          result.cards += cards;
+          if (cards) result.dashboards++;
+          // l'original decluttering-card garde son nom : ce qui le contient n'est pas cassé
+          const kept = config && rename.scope !== SCOPE_LEGACY ? countTemplateCards(config[LEGACY_KEY]) : {};
+          if (kept[templateId(rename.path, rename.from)]) report(dash, " (" + LEGACY_KEY + ")");
         })
         .catch(function (e) {
           console.warn("[declutter-plus] cards not renamed", dash.url_path, e);
-          result.failed++;
-          result.names.push(dashboardName(hass, dash.url_path, dash.title));
+          report(dash, "");
         });
     };
     return Promise.all(
       dashboards
         .filter(function (d) {
-          return d.url_path !== SHARED_DASHBOARD;
+          return shared || isDashboard(d.url_path, rename.dashboard);
         })
         .map(update)
     ).then(function () {
-      // dashboard courant non identifié : ses configs en mémoire suivent quand même
-      if (!known) renameExtras();
       usageScan = null;
       return result;
     });
   }
 
-  // Enregistre dans le dashboard courant via l'objet lovelace (config en mémoire
-  // à jour). La config tenue par la boîte d'édition est aussi mise à jour : HA
-  // l'enregistre telle quelle et écraserait sinon les templates.
-  // Seule la clé Declutter Plus est écrite : decluttering_templates n'est jamais touché.
-  function saveLocal(lovelace, extraConfigs, mutate) {
-    if (!isLovelace(lovelace)) return Promise.reject(new Error("dashboard unavailable"));
-    const next = Object.assign({}, lovelace.config);
-    const local = listToObject(next[TEMPLATES_KEY]);
-    mutate(local);
-    const targets = [next].concat(
-      extraConfigs.filter(function (c) {
-        return isObject(c) && c !== lovelace.config;
-      })
-    );
-    targets.forEach(function (target) {
-      try {
-        if (Object.keys(local).length) target[TEMPLATES_KEY] = local;
-        else delete target[TEMPLATES_KEY];
-      } catch (e) {}
-    });
-    // la signature de chaque carte suffit : seules les cartes changées sont remontées
-    return Promise.resolve(lovelace.saveConfig(next)).then(function () {
-      liveCards.forEach(function (card) {
-        card._build();
+  // Même chose dans les autres bibliothèques du stockage système (list), dont des templates
+  // peuvent contenir celui-ci. Celles en échec sont ajoutées à result (renameCardsEverywhere).
+  function renameInLibraries(hass, list, rename, result) {
+    const update = function (entry) {
+      const options = {};
+      const follow = function (templates) {
+        return Object.keys(templates).filter(function (name) {
+          return renameTemplateRefs(templates[name], rename);
+        });
+      };
+      if (entry.path === rename.path || entry.legacy) return null;
+      if (!entry.error && !follow(clone(entry.templates)).length) return null;
+      return saveShared(
+        hass,
+        entry.path,
+        function (templates) {
+          options.noTrash = follow(templates);
+        },
+        options
+      ).catch(function (e) {
+        console.warn("[declutter-plus] library not renamed", entry.path, e);
+        result.failed++;
+        result.names.push(tSub(resolveLang(hass), "trashLibrary", { name: entry.path }));
       });
+    };
+    return Promise.all(list.map(update)).then(function () {
+      return result;
     });
   }
 
-  function localTemplates(config) {
+  // Retire ces templates 1.x de la config d'un dashboard. path : bibliothèque où ils sont maintenant
+  // (voir nameLibrary).
+  function dropLocalTemplates(config, names, path) {
+    const local = ownTemplates(config);
+    const found = names.filter(function (name) {
+      return hasVar(local, name);
+    });
+    found.forEach(function (name) {
+      delete local[name];
+    });
+    if (Object.keys(local).length) config[TEMPLATES_KEY] = local;
+    else delete config[TEMPLATES_KEY];
+    if (path) nameLibrary(config, found, path);
+  }
+
+  // Retire des templates 1.x d'un dashboard (objet lovelace) : config relue (voir
+  // renameCardsEverywhere) ; path : voir dropLocalTemplates. decluttering_templates n'est jamais
+  // touché.
+  function removeLocal(hass, lovelace, names, path) {
+    if (!isLovelace(lovelace)) return Promise.reject(new Error("dashboard unavailable"));
+    return readNow(hass, lovelace.urlPath)
+      .then(function (config) {
+        return saveOwnTemplates(hass, lovelace.urlPath, config || lovelace.config, (next) => dropLocalTemplates(next, names, path));
+      })
+      .then(refreshCards);
+  }
+
+  // Cartes de la page, après un changement des templates du dashboard. La signature de chacune
+  // suffit : seules les cartes changées sont remontées.
+  function refreshCards() {
+    liveCards.forEach(function (card) {
+      card._build();
+    });
+  }
+
+  // Templates propres à un dashboard (objet lovelace, ou null). S'il est lui-même le stockage 1.x de
+  // la bibliothèque, ses templates 1.x sont ceux de la bibliothèque.
+  function localTemplates(lovelace, entry) {
+    const config = lovelace && lovelace.config;
+    const storage = !!entry && entry.legacy && isDashboard(entry.path, dashboardPath(lovelace));
     return {
-      local: config ? listToObject(config[TEMPLATES_KEY]) : {},
+      local: storage ? {} : ownTemplates(config),
       legacy: config ? listToObject(config[LEGACY_KEY]) : {}
     };
   }
 
   // Priorité : ancien stockage dans ce dashboard (1.x), puis système, puis
   // decluttering-card (une copie dans le système l'emporte sur l'original).
-  function allTemplates(entry, dashConfig) {
+  function allTemplates(entry, lovelace) {
     const out = {};
-    const loc = localTemplates(dashConfig);
+    const loc = localTemplates(lovelace, entry);
     [
       [loc.legacy, SCOPE_LEGACY],
       [entry ? entry.templates : {}, SCOPE_SHARED],
@@ -1885,12 +3195,14 @@
     return out;
   }
 
-  // Templates decluttering-card (`decluttering_templates`) de tous les dashboards.
-  // Le premier trouvé l'emporte quand un nom existe dans plusieurs dashboards.
+  // Templates decluttering-card (`decluttering_templates`) de tous les dashboards. Résout
+  // { templates: [{ name, raw }], dashboards: leur nombre, unread: dashboards illisibles }. Un nom y
+  // est plusieurs fois si des dashboards ont chacun le leur, différent.
   let declutteringScan = null;
 
   function scanDeclutteringTemplates(hass) {
     if (declutteringScan && Date.now() - declutteringScan.at < SCAN_TTL_MS) return declutteringScan.promise;
+    let unread = 0;
     const promise = listDashboards(hass)
       .then(function (list) {
         return Promise.all(
@@ -1900,6 +3212,7 @@
                 return listToObject(isObject(config) ? config[LEGACY_KEY] : null);
               },
               function () {
+                unread++;
                 return {};
               }
             );
@@ -1907,16 +3220,18 @@
         );
       })
       .then(function (perDashboard) {
-        const templates = {};
+        if (unread) declutteringScan = null; // incomplet : à refaire la prochaine fois
+        const templates = new Map();
         let dashboards = 0;
         perDashboard.forEach(function (found) {
           const names = Object.keys(found);
           if (names.length) dashboards++;
           names.forEach(function (name) {
-            if (!hasVar(templates, name) && normalizeTemplate(found[name])) templates[name] = found[name];
+            const id = JSON.stringify([name, found[name]]);
+            if (!templates.has(id) && normalizeTemplate(found[name])) templates.set(id, { name: name, raw: found[name] });
           });
         });
-        return { templates: templates, dashboards: dashboards };
+        return { templates: Array.from(templates.values()), dashboards: dashboards, unread: unread };
       });
     declutteringScan = { at: Date.now(), promise: promise };
     promise.catch(function () {
@@ -1933,20 +3248,24 @@
     return hash.toString(36) + "." + text.length;
   }
 
-  // Templates decluttering-card pas encore copiés : absents de la bibliothèque, ou
+  // Empreintes des originaux de ce nom déjà copiés (copied : voir addDeclCopied)
+  function copiedPrints(copied, name) {
+    const prints = ownValue(copied, name);
+    return typeof prints === "string" ? prints.split(" ") : [];
+  }
+
+  // Templates decluttering-card pas encore copiés, parmi list : absents de la bibliothèque, ou
   // présents sous un autre contenu (copiés alors avec un suffixe).
-  function pendingDecluttering(scan, shared, copied) {
-    const pending = {};
-    copied = isObject(copied) ? copied : {};
-    Object.keys(scan.templates).forEach(function (name) {
-      const raw = scan.templates[name];
+  function pendingDecluttering(list, shared, copied) {
+    return list.filter(function (item) {
+      const content = JSON.stringify(item.raw);
       // déjà copié et original inchangé depuis : ne plus proposer
-      if (copied[name] === fingerprint(raw)) return;
-      if (hasVar(shared, name) && JSON.stringify(shared[name]) === JSON.stringify(raw)) return;
-      if (hasVar(shared, name + DECLUTTERING_SUFFIX) && JSON.stringify(shared[name + DECLUTTERING_SUFFIX]) === JSON.stringify(raw)) return;
-      pending[name] = raw;
+      if (copiedPrints(copied, item.name).indexOf(fingerprint(item.raw)) !== -1) return false;
+      return !Object.keys(shared).some(function (name) {
+        const sameName = name === item.name || name.indexOf(item.name + DECLUTTERING_SUFFIX) === 0;
+        return sameName && JSON.stringify(shared[name]) === content;
+      });
     });
-    return pending;
   }
 
   function readPrefs(hass) {
@@ -1967,91 +3286,142 @@
   // Templates decluttering-card déjà copiés (nom -> empreinte), communs à tous les
   // administrateurs : données système, comme les templates.
   function readDeclCopied(hass) {
-    return hass.callWS({ type: "frontend/get_system_data", key: DECL_COPIED_KEY }).then(
-      function (result) {
-        const value = result && result.value;
-        return isObject(value) && isObject(value.copied) ? value.copied : {};
-      },
-      function () {
-        return {};
-      }
-    );
+    return hass.callWS({ type: "frontend/get_system_data", key: DECL_COPIED_KEY }).then(function (result) {
+      const value = result && result.value;
+      return isObject(value) && isObject(value.copied) ? value.copied : {};
+    });
   }
 
-  // Relit la valeur fraîche puis ajoute les nouvelles copies.
-  function addDeclCopied(hass, added) {
+  // Originaux copiés, par nom : leurs empreintes, séparées par des espaces (plusieurs dashboards,
+  // ou original changé puis copié de nouveau).
+  function withCopies(copied, originals) {
+    const next = Object.assign({}, copied);
+    originals.forEach(function (item) {
+      const print = fingerprint(item.raw);
+      const others = copiedPrints(next, item.name).filter(function (x) {
+        return x !== print;
+      });
+      next[item.name] = others.concat(print).slice(-COPIES_KEPT).join(" ");
+    });
+    return next;
+  }
+
+  // Relit la valeur fraîche puis ajoute ces originaux ; illisible, elle n'est pas remplacée.
+  function addDeclCopied(hass, originals) {
     return readDeclCopied(hass).then(function (copied) {
       return hass.callWS({
         type: "frontend/set_system_data",
         key: DECL_COPIED_KEY,
-        value: { version: 1, copied: Object.assign({}, copied, added) }
+        value: { version: 1, copied: withCopies(copied, originals) }
       });
     });
   }
 
-  // Compte, en un passage sur tous les dashboards, les cartes Declutter Plus par
-  // template, avec les vues où elles sont (places : dashboard, vue, lien).
-  // Résout { byName, unread } ; unread = nombre de dashboards illisibles.
+  // Sépare la config d'un dashboard : [ses vues et ses réglages, les templates qui y sont stockés
+  // (1.x, decluttering-card)]
+  function splitDashboard(config) {
+    const views = {};
+    const templates = {};
+    Object.keys(isObject(config) ? config : {}).forEach(function (key) {
+      (key === TEMPLATES_KEY || key === LEGACY_KEY ? templates : views)[key] = config[key];
+    });
+    return [views, templates];
+  }
+
+  // Endroits d'un dashboard où peuvent se trouver des cartes Declutter Plus : ses vues, le reste
+  // de sa config (stratégies), et les templates qui y sont stockés.
+  function dashboardPlaces(dash, config) {
+    if (!isObject(config)) return [];
+    const at = "/" + (dash.url_path || DEFAULT_DASHBOARD);
+    const place = function (node, extra) {
+      return Object.assign({ dashboard: dash.url_path, dashboardTitle: dash.title || null, found: countTemplateCards(node) }, extra);
+    };
+    const [rest, stored] = splitDashboard(config);
+    delete rest.views;
+    const places = (Array.isArray(config.views) ? config.views : []).map(function (view, index) {
+      const v = isObject(view) ? view : {};
+      return place(view, { view: v.title || v.path || "#" + (index + 1), url: at + "/" + (v.path || index) });
+    });
+    places.push(place(rest, { view: null, url: at }));
+    Object.keys(stored).forEach(function (key) {
+      const templates = listToObject(stored[key]);
+      Object.keys(templates).forEach(function (name) {
+        places.push(place(templates[name], { template: name }));
+      });
+    });
+    return places;
+  }
+
+  // Compte, en un passage sur tous les dashboards, les cartes Declutter Plus par template
+  // (templateId), avec les vues où elles sont (places) et les templates de dashboards qui en
+  // contiennent. Résout { byId, dashboards, libraries, unread } ; dashboards = { adresse : { urlPath,
+  // title, config (ses seuls templates 1.x et decluttering-card), cards (ses cartes Declutter
+  // Plus) } }, libraries = bibliothèques utilisées qui ne sont pas dans un dashboard parcouru,
+  // unread = nombre de dashboards illisibles.
   // Résultat gardé USAGE_TTL_MS (confirmations successives) ; force = recompter.
   let usageScan = null;
 
   function countAllTemplateUsages(hass, force) {
     if (!force && usageScan && Date.now() - usageScan.at < USAGE_TTL_MS) return usageScan.promise;
-    const collect = function (view) {
-      const found = Object.create(null);
-      walkConfig(view, function (node) {
-        if (isTemplateCard(node) && node.template) found[node.template] = (found[node.template] || 0) + 1;
-      });
-      return found;
-    };
     let unread = 0;
-    const promise = listDashboards(hass)
-      .then(function (list) {
+    const found = Object.create(null);
+    const named = new Set([SHARED_DASHBOARD]);
+    let oldStorage = false;
+    const list = function () {
+      return listDashboards(hass);
+    };
+    const promise = retry(hass, list)
+      .then(function (dashboards) {
         return Promise.all(
-          list
-            .filter(function (d) {
-              return d.url_path !== SHARED_DASHBOARD;
-            })
-            .map(function (dash) {
-              return readDashboard(hass, dash.url_path).then(
-                function (config) {
-                  const views = isObject(config) && Array.isArray(config.views) ? config.views : [];
-                  return views.map(function (view, index) {
-                    return {
-                      dashboard: dash.url_path,
-                      dashboardTitle: dash.title || null,
-                      view: (isObject(view) && (view.title || view.path)) || "#" + (index + 1),
-                      url: "/" + (dash.url_path || DEFAULT_DASHBOARD) + "/" + ((isObject(view) && view.path) || index),
-                      found: collect(view)
-                    };
-                  });
-                },
-                function () {
-                  unread++;
-                  return [];
-                }
-              );
-            })
+          dashboards.map(function (dash) {
+            const read = function () {
+              return readDashboard(hass, dash.url_path);
+            };
+            return retry(hass, read).then(
+              function (config) {
+                const [views, templates] = splitDashboard(config);
+                // ses cartes sont des aperçus, pas des utilisations
+                const preview = isOldStorage(dash.url_path, config);
+                oldStorage = oldStorage || preview;
+                addLibraries(config, named);
+                found[dash.url_path || DEFAULT_DASHBOARD] = { urlPath: dash.url_path, title: dash.title, config: templates, cards: preview ? [] : templateCards(views) };
+                return preview ? [] : dashboardPlaces(dash, config);
+              },
+              function () {
+                unread++;
+                return [];
+              }
+            );
+          })
         );
       })
       .then(function (perDashboard) {
         const usage = Object.create(null);
-        perDashboard.forEach(function (views) {
+        perDashboard.forEach(function (places) {
           const seen = Object.create(null);
-          views.forEach(function (v) {
-            Object.keys(v.found).forEach(function (name) {
-              const u = (usage[name] = usage[name] || { cards: 0, dashboards: 0, places: [] });
-              u.cards += v.found[name];
-              if (!seen[name]) {
-                seen[name] = true;
+          places.forEach(function (p) {
+            Object.keys(p.found).forEach(function (id) {
+              const u = (usage[id] = usage[id] || { cards: 0, dashboards: 0, places: [], templates: [] });
+              if (p.template) {
+                u.templates.push({ name: p.template, dashboard: p.dashboard, dashboardTitle: p.dashboardTitle });
+                return;
+              }
+              u.cards += p.found[id];
+              if (!seen[id]) {
+                seen[id] = true;
                 u.dashboards += 1;
               }
-              u.places.push({ dashboard: v.dashboard, dashboardTitle: v.dashboardTitle, view: v.view, url: v.url, cards: v.found[name] });
+              u.places.push({ dashboard: p.dashboard, dashboardTitle: p.dashboardTitle, view: p.view, url: p.url, cards: p.found[id] });
             });
           });
         });
         if (unread) usageScan = null; // comptage incomplet : à refaire la prochaine fois
-        return { byName: usage, unread: unread };
+        return loadLibraries(hass, named).then(function (entries) {
+          const others = entries.filter(function (entry) {
+            return !entry.legacy || (oldStorage && entry.path === SHARED_DASHBOARD);
+          });
+          return { byId: usage, dashboards: found, libraries: others, unread: unread };
+        });
       });
     usageScan = { at: Date.now(), promise: promise };
     promise.catch(function () {
@@ -2060,12 +3430,166 @@
     return promise;
   }
 
-  // Phrase des confirmations : utilisations du template, ou ce qui n'a pas pu être lu.
-  function describeUsage(hass, lang, name) {
+  // Templates qui contiennent des cartes Declutter Plus, dans cette bibliothèque et dans les autres
+  // (list : libraries de countAllTemplateUsages) : { id: [{ name, library }] }, library pour ces
+  // dernières.
+  function nestedUses(entry, list) {
+    const out = Object.create(null);
+    const others = list.filter(function (other) {
+      return other !== entry;
+    });
+    [entry].concat(others).forEach(function (lib) {
+      Object.keys(lib.templates).forEach(function (name) {
+        const outer = lib === entry ? { name: name } : { name: name, library: lib.path };
+        Object.keys(countTemplateCards(lib.templates[name])).forEach(function (id) {
+          (out[id] = out[id] || []).push(outer);
+        });
+      });
+    });
+    return out;
+  }
+
+  // Bibliothèque encore stockée dans un dashboard de l'utilisateur (1.x, option `library`) : ses cartes
+  // en affichent les templates, quelle que soit la bibliothèque qu'elles nomment
+  function isOldLibrary(path) {
+    return path !== SHARED_DASHBOARD && libraryEntry(path).legacy;
+  }
+
+  // Ses templates masqueraient, sur son dashboard, ceux-ci (la bibliothèque principale)
+  function maskedTemplates(path) {
+    return isOldLibrary(path) ? libraryEntry(SHARED_DASHBOARD).templates : {};
+  }
+
+  // Dashboard qui contient un template 1.x : celui de la bibliothèque, ou celui d'où on le voit.
+  // null : stockage système, ou original decluttering-card. which : le template, { entry
+  // (bibliothèque), name, scope, dashboard (celui d'où on le voit) }.
+  function templateHome(which) {
+    if (which.scope === SCOPE_LOCAL) return which.dashboard;
+    return which.scope === SCOPE_SHARED && which.entry.legacy ? which.entry.path : null;
+  }
+
+  function hasOwnTemplate(usage, dashboard, name) {
+    const found = usage.dashboards[dashboard || DEFAULT_DASHBOARD];
+    return !!found && hasVar(ownTemplates(found.config), name);
+  }
+
+  // Templates qu'affichent les cartes d'un dashboard (usage.dashboards), posées sur une vue ou
+  // contenues dans un autre template : [{ id, name, scope, raw }]
+  function shownTemplates(dash) {
+    const shown = [];
+    const seen = new Set();
+    const visit = function (root) {
+      templateCards(root).forEach(function (card) {
+        const id = templateId(card.library, card.template);
+        if (seen.has(id)) return;
+        seen.add(id);
+        const found = allTemplates(libraryEntry(card.library || SHARED_DASHBOARD), dash)[card.template];
+        if (!found) return;
+        shown.push(Object.assign({ id: id, name: card.template }, found));
+        visit(found.raw);
+      });
+    };
+    visit(dash.cards);
+    return shown;
+  }
+
+  // Dashboards dont des cartes affichent un autre template de ce nom, différent de raw, dont celui-ci
+  // prendrait la place, créé sous ce nom dans la bibliothèque : leur propre original decluttering-card,
+  // sauf celui du dashboard here (c'est lui que l'on modifie), ou n'importe lequel si la bibliothèque est
+  // encore stockée dans leur dashboard (1.x).
+  function shadowedOn(usage, path, name, raw, here) {
+    const id = templateId(path, name);
+    return Object.values(usage.dashboards).filter(function (dash) {
+      const isHome = isOldLibrary(path) && isDashboard(path, dash.urlPath);
+      if (!isHome && !hasVar(listToObject(dash.config[LEGACY_KEY]), name)) return false;
+      return shownTemplates(dash).some(function (x) {
+        if (x.scope === SCOPE_LEGACY ? isDashboard(dash.urlPath, here) : !isHome) return false;
+        return (isHome ? x.name === name : x.id === id) && !sameContent(x.raw, raw);
+      });
+    });
+  }
+
+  // Deux templates affichent la même chose : leur description, leurs champs et la façon dont ils
+  // sont écrits n'y changent rien
+  function sameContent(a, b) {
+    if (sameConfig(a, b)) return true;
+    const [first, second] = [a, b].map(function (raw) {
+      const out = normalizeTemplate(raw) ? draftToRaw(draftFromTemplate(null, { raw: raw })) : null;
+      return out && Object.assign(out, { description: undefined, fields: undefined });
+    });
+    return !!first && !!second && sameConfig(first, second);
+  }
+
+  // Utilisations d'un template (which : voir templateHome) : cartes des dashboards (usage), et
+  // autres templates qui contiennent une de ses cartes, d'une bibliothèque (nested) ou d'un
+  // dashboard. Un dashboard qui a son propre template 1.x du même nom affiche celui-là, sans avoir
+  // à nommer la bibliothèque ; un original decluttering-card n'est affiché que sur son dashboard.
+  function usageOf(usage, nested, which) {
+    const { entry, name, scope } = which;
+    const home = templateHome(which);
+    const library = home || entry.path;
+    const places = [];
+    const templates = [];
+    const outer = new Set();
+    const seen = new Set(home ? [home, entry.path, SHARED_DASHBOARD] : [entry.path]);
+    seen.forEach(function (path) {
+      const id = templateId(path, name);
+      const shown = function (place) {
+        if (scope === SCOPE_LEGACY) return isDashboard(place.dashboard, which.dashboard);
+        if (home && sameDashboard(place.dashboard, home)) return true;
+        return path === library && !hasOwnTemplate(usage, place.dashboard, name);
+      };
+      const found = usage.byId[id] || { places: [], templates: [] };
+      places.push.apply(places, found.places.filter(shown));
+      found.templates.filter(shown).forEach(function (x) {
+        if (!sameDashboard(x.dashboard, entry.path)) templates.push(x); // bibliothèque 1.x : déjà dans nested
+      });
+      // un template du stockage système du même nom est celui que contiennent les autres templates
+      if (scope !== SCOPE_SHARED && hasVar(entry.templates, name)) return;
+      (nested[id] || []).forEach(function (x) {
+        outer.add(x);
+      });
+    });
+    // les cartes de son dashboard l'affichent aussi quand elles nomment une autre bibliothèque
+    const dash = home ? usage.dashboards[home] : null;
+    new Set(dash ? dash.cards.map((card) => card.library || SHARED_DASHBOARD) : []).forEach(function (path) {
+      const found = usage.byId[templateId(path, name)];
+      if (found && !seen.has(path)) places.push.apply(places, found.places.filter((place) => sameDashboard(place.dashboard, home)));
+    });
+    const cards = places.reduce(function (n, place) {
+      return n + place.cards;
+    }, 0);
+    const dashboards = new Set(
+      places.map(function (place) {
+        return place.dashboard;
+      })
+    ).size;
+    return {
+      cards: cards,
+      dashboards: dashboards,
+      places: places,
+      templates: Array.from(outer)
+        .concat(templates)
+        .filter(function (x) {
+          return x.name !== name || !!x.library;
+        })
+    };
+  }
+
+  // Phrase des confirmations : utilisations du template (which), ou ce qui n'a pas pu être lu.
+  function describeUsage(hass, lang, which) {
     return countAllTemplateUsages(hass).then(
       function (usage) {
-        const text = tSub(lang, "usageCount", usage.byName[name] || { cards: 0, dashboards: 0 });
-        return text + (usage.unread ? " " + tSub(lang, "usagePartial", { count: usage.unread }) : "");
+        const found = usageOf(usage, nestedUses(which.entry, usage.libraries), which);
+        const text = [tSub(lang, "usageCount", found)];
+        if (found.templates.length) {
+          const names = found.templates.map(function (x) {
+            return x.name + (x.library ? " (" + tSub(lang, "trashLibrary", { name: x.library }) + ")" : "");
+          });
+          text.push(tSub(lang, "usageTemplates", { count: names.length, names: names.join(", ") }));
+        }
+        if (usage.unread) text.push(tSub(lang, "usagePartial", { count: usage.unread }));
+        return text.join(" ");
       },
       function () {
         return t(lang, "usageUnknown");
@@ -2073,8 +3597,12 @@
     );
   }
 
+  // Nom de template tiré du type d'une carte ou du titre d'une section
+  function plainName(text) {
+    return String(text || "").replace(/^custom:/, "").replace(/[^A-Za-z0-9_-]/g, "_") || "template";
+  }
+
   function uniqueName(base, taken) {
-    base = String(base || "template").replace(/^custom:/, "").replace(/[^A-Za-z0-9_-]/g, "_") || "template";
     let name = base;
     let i = 2;
     while (hasVar(taken, name)) name = base + "_" + i++;
@@ -2091,7 +3619,7 @@
       else if (typeof value === "number") field.selector = { number: { mode: "box" } };
       else if (typeof value === "string" && ENTITY_RE.test(value)) field.selector = { entity: { domain: value.split(".")[0] } };
       else if (typeof value === "string" && /^mdi:/.test(value)) field.selector = { icon: {} };
-      else field.selector = { text: {} };
+      else field.selector = value !== null && typeof value === "object" ? { object: {} } : { text: {} };
     }
     if (label) field.label = label;
     return field;
@@ -2106,9 +3634,11 @@
     return name;
   }
 
-  // Template -> brouillon : chaque « [[x]] » exact reprend sa valeur par défaut
-  // (ou celle de la carte) pour que l'éditeur natif reçoive de vraies valeurs.
-  function draftFromTemplate(name, found, given) {
+  // Template -> brouillon : chaque « [[x]] » exact reprend sa valeur par défaut (ou celle de la
+  // carte) pour que l'éditeur natif reçoive de vraies valeurs. Sans valeur à montrer (aucune,
+  // objet, liste, texte qui cite une autre variable), le réglage reste écrit « [[x]] », mais il
+  // est lié quand même : le changer change la variable.
+  function draftFromTemplate(name, found, given, path) {
     const tpl = normalizeTemplate(found.raw);
     const values = listToObject(given);
     const card = clone(tpl.config);
@@ -2119,47 +3649,53 @@
       const m = leaf.value.match(EXACT_VAR_RE);
       if (!m) return;
       const hasDefault = hasVar(tpl.defaults, m[1]);
-      const value = hasDefault ? tpl.defaults[m[1]] : values[m[1]];
-      if (value === undefined || value === null || typeof value === "object") return;
-      if (typeof value === "string" && value.indexOf("[[") !== -1) return;
-      setPath(card, leaf.path, value);
-      delete extra[m[1]];
+      let value = hasDefault ? tpl.defaults[m[1]] : values[m[1]];
+      if (value === undefined || value === null || typeof value === "object" || (typeof value === "string" && value.indexOf("[[") !== -1)) {
+        value = leaf.value;
+      } else {
+        setPath(card, leaf.path, value);
+        delete extra[m[1]];
+      }
       const field = tpl.fields[m[1]];
-      vars.push({ name: m[1], path: leaf.path, label: (isObject(field) && field.label) || "", noDefault: !hasDefault });
+      vars.push({ name: m[1], path: leaf.path, value: value, label: (isObject(field) && field.label) || "", noDefault: !hasDefault });
     });
     const asGridCard = asGrid(card);
     if (asGridCard !== card) card.type = GRID_TYPE;
     return {
+      path: path, // bibliothèque
       originalName: name,
       originScope: found.scope,
+      source: found.raw, // version modifiée (voir rebaseDraft)
+      given: values,
       name: name,
       description: tpl.description,
       kind: tpl.kind,
-      scope: SCOPE_SHARED, // stockage système uniquement : une modification y range le template
       card: card,
       vars: vars,
+      defaults: tpl.defaults,
       extraDefaults: extra,
       fields: clone(tpl.fields),
       grid_options: clone(tpl.grid_options)
     };
   }
 
-  function draftFromCard(card, name, scope) {
-    const gridOptions = isObject(card.grid_options) ? clone(card.grid_options) : null;
+  // Nouveau template, sans variable : on en crée avec « Rendre un réglage variable ». Son nom
+  // est tiré de autoName au moment de l'écrire (le premier libre), sauf si l'on fixe name.
+  function draftFromCard(card, autoName, path) {
     const config = cleanCard(card);
+    const gridOptions = isObject(config.grid_options) ? config.grid_options : null;
     delete config.grid_options;
-    delete config.visibility;
-    // aucune variable par défaut : on en crée avec « Rendre un réglage variable »
-    const vars = [];
     return {
+      path: path,
       originalName: null,
       originScope: null,
-      name: name,
+      autoName: autoName,
+      name: null,
       description: "",
       kind: "card",
-      scope: scope,
       card: config,
-      vars: vars,
+      vars: [],
+      defaults: {},
       extraDefaults: {},
       fields: {},
       grid_options: gridOptions
@@ -2172,20 +3708,32 @@
     const defaults = Object.assign({}, ed.extraDefaults);
     const fields = {};
     const oldFields = isObject(ed.fields) ? ed.fields : {};
+    // réglage resté écrit « [[x]] » : rien à changer
     const liveVars = ed.vars.filter(function (v) {
-      return getPath(ed.card, v.path) !== undefined;
+      const value = getPath(ed.card, v.path);
+      return value !== undefined && value !== "[[" + v.name + "]]";
     });
     liveVars.forEach(function (v) {
       setPath(config, v.path, "[[" + v.name + "]]");
+      if (!hasVar(defaults, v.name) && !v.noDefault) defaults[v.name] = getPath(ed.card, v.path);
     });
-    const used = collectVars([config, ed.grid_options]);
+    // variable qui n'est plus liée à un réglage, mais encore citée dans un texte ou par une
+    // autre variable : elle garde sa valeur par défaut
+    let missing;
+    do {
+      missing = Array.from(collectVars([config, ed.grid_options, defaults])).filter(function (name) {
+        return !hasVar(defaults, name) && hasVar(ed.defaults, name);
+      });
+      missing.forEach(function (name) {
+        defaults[name] = ed.defaults[name];
+      });
+    } while (missing.length);
+    const used = collectVars([config, ed.grid_options, defaults]);
     Object.keys(oldFields).forEach(function (k) {
       if (used.has(k) || hasVar(defaults, k)) fields[k] = oldFields[k];
     });
     liveVars.forEach(function (v) {
-      const value = getPath(ed.card, v.path);
-      if (!hasVar(defaults, v.name) && !v.noDefault) defaults[v.name] = value;
-      fields[v.name] = guessField(value, oldFields[v.name], v.label);
+      fields[v.name] = guessField(getPath(ed.card, v.path), oldFields[v.name], v.label);
     });
     const raw = {};
     if (ed.description) raw.description = ed.description;
@@ -2214,11 +3762,23 @@
     return isObject(card) && (card.type === GRID_TYPE || card.type === "vertical-stack") && Array.isArray(card.cards);
   }
 
-  // grid_options est gardé : il fixe la largeur de la carte dans la grille.
+  // Ancienne taille d'une carte (layout_options, dashboards de 2024) au format actuel, comme
+  // migrateLayoutToGridOptions de HA : une section avait 4 colonnes, elle en a 12.
+  function gridOptionsFromLayout(layout) {
+    const out = {};
+    ["columns", "rows", "min_columns", "min_rows", "max_columns", "max_rows"].forEach(function (key) {
+      const value = layout["grid_" + key];
+      if (value !== undefined) out[key] = /columns$/.test(key) && typeof value === "number" ? value * 3 : value;
+    });
+    return out;
+  }
+
+  // grid_options est gardé : il fixe la taille de la carte dans la grille.
   function cleanCard(card) {
     const out = clone(card);
     if (isObject(out)) {
       delete out.view_layout;
+      if (isObject(out.layout_options) && !isObject(out.grid_options)) out.grid_options = gridOptionsFromLayout(out.layout_options);
       delete out.layout_options;
     }
     return out;
@@ -2233,6 +3793,9 @@
       ed.card.type = GRID_TYPE;
       return;
     }
+    // carte unique : la taille du template était la sienne, elle la garde dans la grille
+    if (isObject(ed.grid_options)) ed.card.grid_options = ed.grid_options;
+    ed.grid_options = null;
     ed.card = { type: GRID_TYPE, cards: [ed.card] };
     ed.vars.forEach(function (v) {
       v.path = ["cards", 0].concat(v.path);
@@ -2252,6 +3815,38 @@
     ensureStack(ed);
     shiftVars(ed, index, 1);
     ed.card.cards.splice(index, 0, cleanCard(card));
+  }
+
+  function appendDraftCard(ed, card) {
+    insertDraftCard(ed, draftCards(ed).length, card);
+  }
+
+  // Variables des réglages d'une carte du brouillon
+  function cardVars(ed, index) {
+    if (!isStack(ed.card)) return ed.vars.slice();
+    return ed.vars.filter(function (v) {
+      return v.path[0] === "cards" && Number(v.path[1]) === index;
+    });
+  }
+
+  // Copie une carte juste après elle, liée aux mêmes variables.
+  function duplicateDraftCard(ed, index) {
+    if (!draftCards(ed)[index]) return false;
+    ensureStack(ed);
+    const links = cardVars(ed, index);
+    insertDraftCard(ed, index + 1, ed.card.cards[index]);
+    links.forEach(function (v) {
+      ed.vars.push(Object.assign({}, v, { path: ["cards", index + 1].concat(v.path.slice(2)) }));
+    });
+    return true;
+  }
+
+  // Carte à ouvrir dans son éditeur. Celle d'un template à une carte y montre la taille du
+  // template, sauf une taille variable : l'éditeur la remplacerait par une valeur fixe.
+  function cardToEdit(ed, index) {
+    const card = clone(draftCards(ed)[index]);
+    if (!isStack(ed.card) && isObject(ed.grid_options) && !collectVars(ed.grid_options).size) card.grid_options = clone(ed.grid_options);
+    return card;
   }
 
   function rowEntity(row) {
@@ -2318,6 +3913,11 @@
     let a = before;
     let b = after;
     for (let i = 0; i < path.length; i++) {
+      // variables écrites en liste, devenues un objet (voir _variablesForm)
+      if (Array.isArray(a) && isObject(b) && isObject(a[path[i]]) && hasVar(b, path[i + 1])) {
+        a = a[path[i]];
+        continue;
+      }
       const key = Array.isArray(a) && Array.isArray(b) ? matchRows(a, b)[path[i]] : path[i];
       if (key === -1 || key === undefined || b === null || typeof b !== "object") return null;
       const inList = Array.isArray(a);
@@ -2332,34 +3932,96 @@
     return b === undefined ? null : out;
   }
 
-  // Remplace une carte ; ses variables suivent leur réglage. Renvoie les noms des
-  // variables retirées avec leur réglage (ligne supprimée, option effacée).
+  // Remplace une carte (voir cardToEdit) ; ses variables suivent leur réglage. Renvoie les noms
+  // des variables qui ne servent plus : leur réglage a été retiré (ligne supprimée, option effacée).
   function replaceDraftCard(ed, index, card) {
     const list = isStack(ed.card);
     const before = list ? ed.card.cards[index] : ed.card;
     const after = cleanCard(card);
+    // variables du template : celles d'une taille remplacée peuvent aussi ne plus servir
+    const names = Array.from(new Set(varNames(ed).concat(Array.from(collectVars(ed.grid_options)))));
+    const known = names.concat(Object.keys(ed.defaults), Object.keys(ed.fields));
+    // taille liée à une variable dans la carte elle-même : elle y reste
+    const ownSize = !isObject(ed.grid_options) && ed.vars.some((v) => v.path[0] === "grid_options");
     if (list) {
       // les anciens vertical-stack passent en grille : la largeur des cartes s'applique
       ed.card.type = GRID_TYPE;
       ed.card.cards[index] = after;
     } else {
-      // carte unique : sa taille est celle du template
       ed.card = after;
+    }
+    if (!list && !ownSize) {
+      // carte unique : sa taille est celle du template
       if (isObject(after.grid_options)) ed.grid_options = after.grid_options;
+      else if (!collectVars(ed.grid_options).size) ed.grid_options = null;
       delete after.grid_options;
     }
-    const names = varNames(ed);
     const base = list ? ["cards", index] : [];
     ed.vars = ed.vars.filter(function (v) {
       if (list && (v.path[0] !== "cards" || Number(v.path[1]) !== index)) return true;
       const path = followPath(before, after, v.path.slice(base.length));
       if (path) v.path = base.concat(path);
-      return !!path;
+      // [[variable]] saisie à la place de la valeur : elle y reste, sans lien à suivre
+      return !!path && !citesVariable(getPath(ed.card, v.path), known);
     });
-    const kept = varNames(ed);
+    return forgetUnused(ed, names);
+  }
+
+  // Valeur d'un réglage lié : celle affichée ou, s'il reste écrit « [[x]] », le défaut de la
+  // variable, sinon la valeur de cette carte ; undefined si elle n'en a pas.
+  function varValue(ed, link) {
+    const value = getPath(ed.card, link.path);
+    if (value !== "[[" + link.name + "]]") return value;
+    return hasVar(ed.defaults, link.name) ? ed.defaults[link.name] : ownValue(ed.given, link.name);
+  }
+
+  // Oublie celles de ces variables qui ne servent plus nulle part, et renvoie leurs noms.
+  function forgetUnused(ed, names) {
+    const raw = draftToRaw(ed);
+    const used = collectVars([raw[ed.kind], raw.grid_options, raw.default]);
     return names.filter(function (name) {
-      return kept.indexOf(name) === -1;
+      if (used.has(name)) return false;
+      delete ed.extraDefaults[name];
+      return true;
     });
+  }
+
+  // Valeurs de variables changées dans l'éditeur d'une carte. La nouvelle valeur s'applique
+  // partout où la variable sert (autre réglage, texte, autre variable), sauf si everywhere(nom)
+  // refuse : le réglage changé garde alors sa valeur et quitte la variable.
+  // Renvoie { nom: nouvelle valeur }.
+  function updateVarValues(ed, everywhere) {
+    const changes = {};
+    varNames(ed).forEach(function (name) {
+      const valueOf = function (v) {
+        return getPath(ed.card, v.path);
+      };
+      const links = ed.vars.filter(function (v) {
+        return v.name === name;
+      });
+      const edited = links.filter(function (v) {
+        return !sameConfig(valueOf(v), v.value);
+      });
+      if (!edited.length) return;
+      const value = valueOf(edited[0]);
+      const others = links.filter(function (v) {
+        return edited.indexOf(v) === -1;
+      });
+      const defaults = Object.assign({}, ed.extraDefaults);
+      delete defaults[name];
+      const all = (!others.length && !collectVars([ed.card, ed.grid_options, defaults]).has(name)) || everywhere(name);
+      ed.vars = ed.vars.filter(function (v) {
+        // réglages de la même carte changés avec deux valeurs : un seul reste lié
+        return v.name !== name || others.indexOf(v) !== -1 || (all && sameConfig(valueOf(v), value));
+      });
+      if (!all) return;
+      others.forEach(function (v) {
+        setPath(ed.card, v.path, clone(value));
+      });
+      delete ed.extraDefaults[name]; // la nouvelle valeur remplace ce défaut
+      changes[name] = value;
+    });
+    return changes;
   }
 
   function varNames(ed) {
@@ -2372,26 +4034,50 @@
     );
   }
 
-  // Retire une carte ; false si c'était la dernière.
+  // Retire une carte ; false si c'était la dernière. Renvoie les noms des variables qui ne
+  // servent plus.
   function removeDraftCard(ed, index) {
-    if (!isStack(ed.card) || ed.card.cards.length <= 1) return false;
+    if (!isStack(ed.card) || ed.card.cards.length <= 1 || !(index in ed.card.cards)) return false;
     ed.card.type = GRID_TYPE;
+    const links = cardVars(ed, index);
+    const cited = collectVars(ed.card.cards[index]);
     ed.vars = ed.vars.filter(function (v) {
-      return !(v.path[0] === "cards" && Number(v.path[1]) === index);
+      return links.indexOf(v) === -1;
     });
     ed.card.cards.splice(index, 1);
     shiftVars(ed, index + 1, -1);
-    // une pile avec un titre reste une pile : le titre s'affiche au-dessus de la carte
-    if (ed.card.cards.length === 1 && !ed.card.title) {
-      ed.card = ed.card.cards[0];
-      // carte unique : sa taille devient celle du template (comme replaceDraftCard)
-      if (isObject(ed.card.grid_options)) ed.grid_options = ed.card.grid_options;
-      delete ed.card.grid_options;
-      ed.vars.forEach(function (v) {
-        v.path = v.path.slice(2);
+    if (ed.card.cards.length === 1) unwrapCard(ed);
+    links.forEach(function (v) {
+      cited.add(v.name);
+    });
+    return forgetUnused(ed, Array.from(cited));
+  }
+
+  // Grille d'une seule carte : le template redevient cette carte. Elle reste une grille si
+  // quelque chose est réglé sur l'ensemble (titre, même variable, conditions d'affichage…), ou si
+  // la carte entière est donnée par une variable.
+  function unwrapCard(ed) {
+    const own = Object.keys(ed.card).some(function (key) {
+      return key !== "type" && key !== "cards" && (key !== "title" || !!ed.card.title);
+    });
+    const linked = ed.vars.some(function (v) {
+      return v.path[0] !== "cards";
+    });
+    if (own || linked || !isObject(ed.card.cards[0])) return;
+    ed.card = ed.card.cards[0];
+    ed.vars.forEach(function (v) {
+      v.path = v.path.slice(2);
+    });
+    // sa taille devient celle du template, où une variable s'écrit « [[x]] »
+    if (isObject(ed.card.grid_options)) {
+      ed.vars = ed.vars.filter(function (v) {
+        if (v.path[0] !== "grid_options") return true;
+        setPath(ed.card, v.path, "[[" + v.name + "]]");
+        return false;
       });
+      ed.grid_options = ed.card.grid_options;
     }
-    return true;
+    delete ed.card.grid_options;
   }
 
   // Déplace une carte (glisser-déposer de l'aperçu) ; les chemins des variables suivent.
@@ -2400,9 +4086,7 @@
     const cards = ed.card.cards;
     if (from === to || from < 0 || to < 0 || from >= cards.length || to >= cards.length) return false;
     ed.card.type = GRID_TYPE;
-    const order = cards.map(function (c, i) {
-      return i;
-    });
+    const order = Object.keys(cards).map(Number);
     order.splice(to, 0, order.splice(from, 1)[0]);
     ed.card.cards = order.map(function (i) {
       return cards[i];
@@ -2413,28 +4097,65 @@
     return true;
   }
 
-  function resizeDraftCard(ed, index, gridOptions) {
-    if (!isObject(gridOptions)) return false;
-    if (!isStack(ed.card)) {
-      // carte unique : sa taille est celle du template
-      ed.grid_options = Object.assign({}, ed.grid_options, gridOptions);
-      return true;
-    }
-    const card = ed.card.cards[index];
-    if (!isObject(card)) return false;
-    ed.card.type = GRID_TYPE;
-    card.grid_options = Object.assign({}, card.grid_options, gridOptions);
-    return true;
+  // Place d'une carte de shown dans fresh, autre version du même template ; -1 si elle y a
+  // disparu ou changé (contenu, variables, taille du template pour une carte unique).
+  function locateCard(shown, index, fresh) {
+    const keys = [shown, fresh].map(function (ed) {
+      return draftCards(ed).map(function (card, i) {
+        const skip = isStack(ed.card) ? 2 : 0;
+        const links = cardVars(ed, i).map(function (v) {
+          return [v.name].concat(v.path.slice(skip));
+        });
+        return JSON.stringify([card, links, skip ? null : ed.grid_options]);
+      });
+    });
+    const found = matchRows(keys[0], keys[1])[index];
+    return found !== undefined && keys[1][found] === keys[0][index] ? found : -1;
   }
 
-  // Valeurs actuelles des variables liées (pour la carte qui vient de créer le template)
-  function draftValues(ed) {
-    const values = {};
-    ed.vars.forEach(function (v) {
-      const value = getPath(ed.card, v.path);
-      if (value !== undefined) values[v.name] = value;
+  // Modifie un brouillon par change(brouillon, place) et garde cette modification, pour pouvoir
+  // la refaire sur une version plus récente du template (rebaseDraft). place(i) : place de la
+  // i-ième carte affichée, -1 si elle a disparu. null si la modification est impossible.
+  function changeDraft(ed, change) {
+    ed.redo = change;
+    const done = change(ed, function (index) {
+      return index;
     });
-    return values;
+    return done ? ed : null;
+  }
+
+  // Modification (voir changeDraft) : ajoute des cartes à la fin
+  function addCards(cards) {
+    return function (ed) {
+      cards.forEach(function (card) {
+        appendDraftCard(ed, card);
+      });
+      return true;
+    };
+  }
+
+  // Réglages liés à une variable
+  function draftLinks(ed) {
+    return ed.vars.map(function (v) {
+      return [v.name, v.path];
+    });
+  }
+
+  // Template à écrire : celui du brouillon ou, si le template a changé ailleurs depuis (current),
+  // la même modification refaite sur sa version actuelle : ed.redo(brouillon, place), où place(i)
+  // retrouve la i-ième carte affichée. null si les deux ne peuvent pas être réunies.
+  function rebaseDraft(ed, current) {
+    if (sameConfig(current, ed.source)) return draftToRaw(ed);
+    if (!ed.redo || !normalizeTemplate(current)) return null;
+    const open = function (raw) {
+      return draftFromTemplate(ed.originalName, { raw: raw, scope: ed.originScope }, ed.given);
+    };
+    const shown = open(ed.source);
+    const fresh = open(current);
+    const place = function (index) {
+      return locateCard(shown, index, fresh);
+    };
+    return fresh.kind === ed.kind && ed.redo(fresh, place) ? draftToRaw(fresh) : null;
   }
 
   // ---------------------------------------------------------------------------
@@ -2445,6 +4166,10 @@
     "gap:var(--row-gap,8px) var(--column-gap,8px);align-items:start}" +
     ".dp-cell{position:relative;min-width:0;grid-column:span " + GRID_COLUMNS + "}" +
     ".dp-cell>*{display:block}" +
+    // hauteur réglée en rangées : mêmes mesures que dans une section
+    ".dp-cell.dp-fit{grid-row:span var(--dp-rows);" +
+    "height:calc(var(--dp-rows)*(var(--ha-section-grid-row-height,56px) + var(--row-gap,8px)) - var(--row-gap,8px))}" +
+    ".dp-cell.dp-fit>*{height:100%}" +
     // case masquée par sa carte (visibilité, pop-up fermée) : ne réserve pas de place
     ".dp-cell:has(>hui-card[hidden]),.dp-cell:has(>hui-card[style*='display: none']){display:none}" +
     ".dp-hidden{grid-column:1/-1;font-size:12px;color:var(--secondary-text-color);text-align:center;padding:4px 8px;" +
@@ -2467,25 +4192,98 @@
     return isBubblePopup(config) || (isObject(config) && Array.isArray(config.visibility) && config.visibility.length > 0);
   }
 
-  // Largeur : grid_options de la carte, sinon getGridOptions() de la carte, sinon pleine largeur.
-  function gridColumns(config, el) {
-    let columns = isObject(config) && isObject(config.grid_options) ? config.grid_options.columns : undefined;
-    if (columns === undefined && el) {
-      try {
-        const options = typeof el.getGridOptions === "function" ? el.getGridOptions() : null;
-        if (options) columns = options.columns;
-      } catch (e) {}
+  // Mention « +N cartes masquées » du mode édition : pop-ups écartées (skipped), et cartes que
+  // leurs conditions masquent, suivies en direct.
+  function createHiddenNote(hass, cards, skipped) {
+    const lang = resolveLang(hass);
+    const note = document.createElement("div");
+    note.className = "dp-hidden";
+    note.title = t(lang, "hiddenCardsHint");
+    const update = function () {
+      const hidden = cards.filter(function (card) {
+        return card.hasAttribute("hidden") || card.style.display === "none";
+      }).length;
+      note.textContent = tSub(lang, "hiddenCards", { count: skipped + hidden });
+      note.hidden = !(skipped + hidden);
+    };
+    update();
+    if (typeof MutationObserver === "function") {
+      const observer = new MutationObserver(update);
+      cards.forEach(function (card) {
+        observer.observe(card, { attributes: true, attributeFilter: ["hidden", "style"] });
+      });
     }
-    if (columns === undefined || columns === null || columns === "full") return GRID_COLUMNS;
+    return note;
+  }
+
+  // Faux pour une carte facultative (« [[carte]] ») laissée vide : rien à afficher.
+  function isGivenCard(config) {
+    return config !== null && config !== undefined && config !== "";
+  }
+
+  // HA attend des nombres ; une variable peut donner un texte (« 6 »).
+  function numericSize(options) {
+    const out = {};
+    Object.keys(options).forEach(function (key) {
+      const value = options[key];
+      out[key] = typeof value === "string" && value.trim() && isFinite(value) ? Number(value) : value;
+    });
+    return out;
+  }
+
+  // Cartes natives sans hauteur propre dans une grille : elles remplissent la place donnée
+  const FILL_RE = /^(calendar|iframe|logbook|map|[a-z-]+-sankey)$/;
+
+  // Cartes qui doivent savoir où elles sont (layout, donné par HA) : celles-là, et un template, qui
+  // le transmet à sa carte
+  function followsLayout(config) {
+    return isObject(config) && (isTemplateCard(config) || FILL_RE.test(config.type));
+  }
+
+  // C'est une de ces cartes, ou un template qui n'affiche qu'une de ces cartes (el : la carte)
+  function fillsSpace(config, el) {
+    if (!isObject(config)) return false;
+    const inner = el && (el._element || el); // carte affichée par hui-card
+    if (isTemplateCard(config)) return !!inner && !!inner._rendered && !inner._listed && fillsSpace(inner._rendered.config, inner._child);
+    return FILL_RE.test(config.type);
+  }
+
+  // Taille d'une carte dans la grille. Largeur : grid_options de la carte, sinon sa taille
+  // habituelle (getGridOptions), sinon pleine largeur. Hauteur : si elle est réglée, dans les
+  // limites de la carte, ou habituelle pour une carte qui n'en a pas d'elle-même (fillsSpace) ;
+  // sinon rows vaut 0, la carte prend sa hauteur naturelle.
+  function gridSize(config, el) {
+    let usual = null;
+    try {
+      usual = el && typeof el.getGridOptions === "function" ? el.getGridOptions() : null;
+    } catch (e) {}
+    usual = numericSize(usual || {});
+    const own = isObject(config) && (isObject(config.grid_options) || isObject(config.layout_options));
+    const set = own ? numericSize(config.grid_options || gridOptionsFromLayout(config.layout_options)) : {};
+    const limits = Object.assign({}, usual, set);
+    let columns = limits.columns;
+    if (columns === undefined || columns === null || columns === "full") columns = GRID_COLUMNS;
     columns = Math.round(Number(columns));
-    return isFinite(columns) ? Math.max(1, Math.min(GRID_COLUMNS, columns)) : GRID_COLUMNS;
+    const fixed = typeof set.rows === "number" || (set.rows === undefined && fillsSpace(config, el));
+    let rows = fixed && typeof limits.rows === "number" ? Math.round(limits.rows) : 0;
+    if (rows) {
+      if (typeof limits.min_rows === "number") rows = Math.max(rows, limits.min_rows);
+      if (typeof limits.max_rows === "number") rows = Math.min(rows, limits.max_rows);
+    }
+    return {
+      columns: isFinite(columns) ? Math.max(1, Math.min(GRID_COLUMNS, columns)) : GRID_COLUMNS,
+      rows: Math.max(0, rows)
+    };
   }
 
   // Les cartes chargées à la demande ne connaissent leur taille qu'une fois définies.
   function layoutGrid(cells) {
     const apply = function () {
       cells.forEach(function (cell) {
-        cell.el.style.gridColumn = "span " + gridColumns(cell.config, cell.card);
+        const size = gridSize(cell.config, cell.card);
+        cell.el.style.gridColumn = "span " + size.columns;
+        cell.el.classList.toggle("dp-fit", !!size.rows);
+        cell.el.style.setProperty("--dp-rows", String(size.rows));
       });
     };
     apply();
@@ -2501,6 +4299,7 @@
       this._hass = null;
       this._preview = false;
       this._cards = [];
+      this._cells = [];
       this.attachShadow({ mode: "open" });
     }
 
@@ -2539,11 +4338,10 @@
       if (this._config.title) root.appendChild(createTitle(this._config.title));
       const grid = document.createElement("div");
       grid.className = "dp-grid";
-      const cells = [];
+      const cells = (this._cells = []);
       this._cards = [];
-      if (this._observer) this._observer.disconnect();
       let skipped = 0;
-      this._config.cards.forEach((config) => {
+      this._config.cards.filter(isGivenCard).forEach((config) => {
         // mode édition du dashboard : les pop-ups fermées ne sont pas montrées
         if (this._preview && isBubblePopup(config)) {
           skipped++;
@@ -2565,6 +4363,8 @@
           item.card = fresh;
           layoutGrid([item]);
         });
+        // carte chargée ou reconstruite après coup : sa taille est peut-être enfin connue
+        cell.addEventListener("card-updated", () => layoutGrid([item]));
         if (this._hass) card.hass = this._hass;
         cell.appendChild(card);
         grid.appendChild(cell);
@@ -2573,97 +4373,268 @@
       });
       root.appendChild(grid);
       layoutGrid(cells);
-      if (this._preview) this._watchHidden(grid, skipped);
+      if (this._preview) grid.appendChild(createHiddenNote(this._hass, this._cards, skipped));
     }
 
-    // Mention « +N cartes masquées » : pop-ups écartées + cartes masquées par leurs conditions
-    _watchHidden(grid, skipped) {
-      const note = document.createElement("div");
-      note.className = "dp-hidden";
-      const lang = resolveLang(this._hass);
-      note.title = t(lang, "hiddenCardsHint");
-      const update = () => {
-        const hidden =
-          skipped +
-          this._cards.filter(function (card) {
-            return card.hasAttribute("hidden") || card.style.display === "none";
-          }).length;
-        note.textContent = tSub(lang, "hiddenCards", { count: hidden });
-        note.hidden = !hidden;
-      };
-      grid.appendChild(note);
-      update();
-      if (typeof MutationObserver === "function") {
-        this._observer = new MutationObserver(update);
-        this._cards.forEach((card) => {
-          this._observer.observe(card, { attributes: true, attributeFilter: ["hidden", "style"] });
-        });
-      }
-    }
-
-    disconnectedCallback() {
-      if (this._observer) this._observer.disconnect();
-    }
-
-    connectedCallback() {
-      if (this._observer && this._cards.length) {
-        this._cards.forEach((card) => {
-          this._observer.observe(card, { attributes: true, attributeFilter: ["hidden", "style"] });
-        });
-      }
-    }
-
+    // Cartes côte à côte : la plus haute de chaque ligne
     getCardSize() {
+      const columns = this._cells.map(function (cell) {
+        return gridSize(cell.config, cell.card).columns;
+      });
       const title = this._config && this._config.title ? 1 : 0;
       return Promise.all(
         this._cards.map(function (card) {
           return typeof card.getCardSize === "function" ? card.getCardSize() : 1;
         })
       ).then(function (sizes) {
-        return sizes.reduce(function (a, b) {
-          return a + b;
-        }, title);
+        let total = title;
+        let highest = 0;
+        let used = 0;
+        sizes.forEach(function (size, i) {
+          if (used + columns[i] > GRID_COLUMNS) {
+            total += highest;
+            highest = used = 0;
+          }
+          used += columns[i];
+          highest = Math.max(highest, size);
+        });
+        return total + highest;
       });
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Canal aperçu -> éditeur
+  // Fenêtre d'édition de Home Assistant : templates en cours de création
+  //
+  // Une session par carte ouverte dans la boîte (ses paramètres), gardée quand un éditeur de
+  // carte s'ouvre par-dessus. creations : templates nommés mais pas encore écrits, par
+  // identifiant (voir templateId). parent : session de la carte qui a ouvert cet éditeur.
+  // opening : commun à tous les éditeurs ouverts depuis le dashboard ; lovelace : voir openedOn.
+  // opened : le dashboard à l'ouverture de la boîte ; moved : voir countMoves ; isPage : c'est celui de la
+  // page, et non celui d'une autre extension ; place : la carte ouverte dans opened, si elle y est
+  // (l'original, pour une carte dupliquée) ; isNew : nouvelle carte ; attempts : dashboards déjà montrés ou
+  // envoyés avec la carte, et sa place, { config, path, moved }.
+  // card : carte à enregistrer, telle qu'au clic sur Enregistrer, puis tenue à jour (followChange) ;
+  // saving : cet enregistrement, peut-être encore en cours.
+  // dirty : carte modifiée ; HA l'oublie quand la boîte se rouvre (voir forceDialogDirty).
+  //
+  // Template en cours de création : { name, description, path, session, before (template et
+  // variables de la carte avant la création), known (nom enregistré dans creations), paste (carte
+  // collée), tries, writing (écriture en cours), done (écrit) }. Il est écrit à la première carte
+  // ajoutée, ou au clic sur Enregistrer de Home Assistant.
+  const sessions = new WeakMap();
+  const savingSessions = new Set(); // enregistrement en cours, même si la boîte est déjà fermée
+  let lastReady = Promise.resolve(); // les cartes d'un dashboard sont données à HA dans l'ordre des clics
 
-  // pendingDraft : template en cours de création (nom, description, stockage),
-  // créé à la première carte ajoutée ou au clic sur Enregistrer de Home Assistant.
-  const previewBus = { editors: [], pendingDraft: null, headless: null };
+  function newSession(parent) {
+    return {
+      creations: Object.create(null),
+      parent: parent || null,
+      opening: parent ? parent.opening : { lovelace: findLovelace(null), declHidden: false },
+      opened: null,
+      moved: 0,
+      isPage: false,
+      place: null,
+      isNew: false,
+      attempts: [],
+      card: null,
+      saving: null
+    };
+  }
 
-  // Ne reconstruit que les cartes qui pointent vers l'ancien ou le nouveau nom,
-  // et seulement si le brouillon a changé (appelé à chaque rendu de la création).
-  let pendingKey = JSON.stringify(null);
+  // Écritures demandées par les éditeurs de cette page, encore en cours. Enregistrer de Home
+  // Assistant attend leur fin (_hookSave) : la carte, le template et le dashboard s'écriraient
+  // sinon l'un par-dessus l'autre.
+  const running = new Set();
 
-  function setPendingDraft(draft) {
-    const key = JSON.stringify(draft ? [draft.name, draft.paste || null] : null);
-    previewBus.pendingDraft = draft;
-    if (key === pendingKey) return;
-    const names = [JSON.parse(pendingKey), JSON.parse(key)].map(function (k) {
-      return k ? k[0] : null;
+  function trackWrite(promise) {
+    const end = function () {
+      running.delete(promise);
+    };
+    running.add(promise);
+    promise.then(end, end);
+    return promise;
+  }
+
+  // Laisse finir ce qui suit une promesse, ici et dans Home Assistant
+  function nextTurn() {
+    return new Promise(function (resolve) {
+      setTimeout(resolve, 0);
     });
-    pendingKey = key;
+  }
+
+  // Attend la fin de ces écritures et de leurs suites (carte reliée au template créé) ; rejetée si
+  // l'une échoue.
+  function writesDone() {
+    if (!running.size) return Promise.resolve();
+    return Promise.all(running).then(nextTurn).then(writesDone);
+  }
+
+  // Session de la boîte d'édition affichée ; null sans boîte
+  function dialogSession() {
+    const dialog = activeEditDialog();
+    const params = dialog && dialog._params;
+    if (!params) return null;
+    if (!sessions.has(params)) {
+      // boîte rouverte par une autre extension (Bubble Card) avec les mêmes fonctions : même session
+      const known = params.saveCardConfig && params.saveCardConfig.session;
+      const session = known || newSession(null);
+      const page = openedOn(session.opening);
+      const given = params.lovelaceConfig;
+      const opened = asPage(given || (page && page.config));
+      const place = findConfigPath(opened, params.cardConfig);
+      // cette carte elle-même, pas une autre identique
+      const isThis = !!place && getPath(opened, place) === params.cardConfig;
+      // ou une autre, qui l'a remplacée dans le dashboard (pop-up migrée par Bubble Card)
+      const typeIn = (config) => (getPath(config, session.place) || {}).type;
+      const isReplaced = !!session.place && typeIn(session.opened) !== params.cardConfig.type && typeIn(opened) === params.cardConfig.type;
+      if (!known || isThis || isReplaced) {
+        session.opened = opened;
+        session.moved = countMoves(given || (page && page.config));
+        // HA fige la config de ses dashboards ; elle a pu changer dans la page depuis (sélecteur ouvert)
+        session.isPage = !given || Object.isFrozen(given) || (!!page && given === page.config);
+        if (isThis || !isReplaced) session.place = isThis ? place : null;
+        session.isNew = !!params.isNew;
+        session.attempts = [];
+      }
+      sessions.set(params, session);
+      if (!known) showPending(dialog, params, session);
+      usageScan = null; // HA a pu enregistrer une carte depuis la boîte précédente
+    }
+    return sessions.get(params);
+  }
+
+  // Carte rouverte alors que son enregistrement précédent attend encore (la page ne l'a pas) : la boîte
+  // montre cette version, sinon la suivante effacerait ses changements.
+  function showPending(dialog, params, session) {
+    const now = (x) => withMoves(x.opened, dashboardPath(openedOn(x.opening)), x.moved);
+    const isSame = function (other) {
+      const place = other.place && !other.isNew && followPlace(now(session), now(other), other.place, true);
+      return !!place && sameConfig(place, session.place) && !sameConfig(other.card, params.cardConfig);
+    };
+    const pending = !session.isNew && Array.from(savingSessions).reverse().find((x) => !x.parent && isSame(x));
+    if (!pending) return;
+    session.creations = pending.creations;
+    session.attempts = pending.attempts;
+    setTimeout(function () {
+      if (dialog._params !== params) return;
+      const next = Object.assign({}, params, { cardConfig: clone(pending.card) });
+      sessions.set(next, session);
+      dialog.showDialog(next);
+      syncDialogYaml(dialog, next);
+    }, 0);
+  }
+
+  // Template en cours de création, ici ou dans une carte parente ; other : pas celui-ci
+  function findCreation(session, id, other) {
+    for (let s = session; s; s = s.parent) {
+      if (s.creations[id] && s.creations[id] !== other) return s.creations[id];
+    }
+    return null;
+  }
+
+  // Suivre un changement dans tout ce qui est gardé en mémoire et sera enregistré plus tard : carte
+  // ou pile affichée, cartes parentes, cartes collées, cartes en cours d'enregistrement.
+  // change(config, dashboard) rend une copie changée, ou la même config ; dashboard : celui où est
+  // la carte. Renvoie true si la carte ou la pile affichée a changé.
+  function followChange(change) {
+    const shown = dialogSession();
+    const kept = new Set();
+    [shown].concat(Array.from(savingSessions), openChildren.map((child) => child.session)).forEach(function (first) {
+      for (let s = first; s; s = s.parent) kept.add(s);
+    });
+    // la même config donne la même copie : la carte affichée et celle à enregistrer restent liées
+    const done = new Map();
+    const follow = function (session) {
+      return function (config) {
+        if (!done.has(config)) done.set(config, change(config, dashboardPath(openedOn(session.opening))));
+        return done.get(config);
+      };
+    };
+    kept.forEach(function (session) {
+      const next = follow(session);
+      Object.keys(session.creations).forEach(function (id) {
+        session.creations[id].paste = next(session.creations[id].paste);
+      });
+      session.card = next(session.card);
+    });
+    openChildren.forEach(function (child) {
+      child.change(follow(child.session));
+    });
+    if (!shown) return false;
+    return changeDialogConfig(function (root) {
+      const next = follow(shown)(root);
+      return next === root ? null : next;
+    });
+  }
+
+  // Même chose pour les templates 1.x (names) du dashboard home, déplacés dans la bibliothèque library :
+  // voir nameLibrary
+  function followMove(home, names, library) {
+    addMove((card, dashboard) => isDashboard(home, dashboard) && nameCard(card, names, library));
+    followChange(function (config, dashboard) {
+      if (!isDashboard(home, dashboard)) return config;
+      const next = clone(config);
+      return nameLibrary(next, names, library) ? next : config;
+    });
+  }
+
+  // Même chose pour un template renommé
+  function followRename(rename) {
+    openChildren.forEach(function (child) {
+      child.rename(renameOn(dashboardPath(openedOn(child.session.opening)), rename));
+    });
+    return followChange(function (config, dashboard) {
+      return renamedCopy(config, renameOn(dashboard, rename));
+    });
+  }
+
+  // Ajoute (name) ou retire (null) un template en cours de création, et redessine les cartes de
+  // l'aperçu qui l'utilisent.
+  function setCreation(creation, name) {
+    const names = [creation.known, name].filter(Boolean);
+    if (creation.known) delete creation.session.creations[templateId(creation.path, creation.known)];
+    creation.known = name;
+    if (name) creation.session.creations[templateId(creation.path, name)] = creation;
     liveCards.forEach(function (card) {
-      if (!card._config || names.indexOf(card._config.template) === -1) return;
+      if (!card._config || names.indexOf(card._config.template) === -1 || !card._editable()) return;
       card._signature = null;
       card._build();
     });
   }
 
-  function previewAction(action, payload) {
+  // ---------------------------------------------------------------------------
+  // Canal aperçu -> éditeur
+
+  const previewBus = { editors: [], headless: null };
+
+  // Éditeur de la carte de l'aperçu qui a cette config. Dans une pile, seul l'onglet ouvert a
+  // le sien : null pour les cartes des autres onglets.
+  function editorFor(config) {
     const editors = previewBus.editors;
-    const editor = editors.length ? editors[editors.length - 1] : null;
+    const last = editors[editors.length - 1] || null;
+    const root = last && dialogConfig();
+    const at = root && findConfigPath(root, config);
+    if (!at || !at.length) return last;
+    return (
+      editors.find(function (editor) {
+        const own = findCardPath(root, editor._source);
+        return !!own && samePath(own, at);
+      }) || null
+    );
+  }
+
+  function previewAction(action, payload) {
+    const hass = payload && payload.hass;
+    const config = payload && payload.config;
+    if (savingSessions.has(dialogSession())) return; // Enregistrer cliqué : la boîte va se fermer
+    const editor = editorFor(config);
     if (editor) {
       editor._previewAction(action, payload);
       return;
     }
-    // En mode YAML, HA retire l'éditeur graphique : un éditeur détaché reprend
-    // les actions de l'aperçu (le template est écrit dans le stockage, pas ici).
-    const hass = payload && payload.hass;
-    const config = payload && payload.config;
+    // Mode YAML, ou autre onglet d'une pile : HA n'affiche pas l'éditeur de cette carte. Un
+    // éditeur détaché reprend les actions de l'aperçu, et répond par des toasts.
     if (!hass || !isObject(config)) {
       showToast(tSub(resolveLang(hass || null), "dialogUnavailable", { reason: "no Declutter Plus editor" }));
       return;
@@ -2674,6 +4645,7 @@
       headless._headless = true; // ni interface ni vérifications de fond
       previewBus.headless = headless;
     }
+    if (headless._busy) return; // écriture en cours, peut-être pour une autre carte
     headless.setConfig(config);
     headless.hass = hass;
     headless._previewAction(action, payload);
@@ -2683,9 +4655,10 @@
   // Carte / élément / ligne
 
   // Template absent, ou templates illisibles pour l'instant (connexion coupée…)
-  function missingText(lang, entry, name) {
+  // found : le template, s'il existe mais ne contient aucune carte
+  function missingText(lang, entry, name, found) {
     if (entry.error) return tSub(lang, "templatesUnavailable", { message: errorMessage(entry.error) });
-    return tSub(lang, "templateNotFound", { name: name });
+    return tSub(lang, found ? "templateUnreadable" : "templateNotFound", { name: name });
   }
 
   const BASE_STYLE =
@@ -2709,6 +4682,10 @@
     "background:var(--ha-card-background,var(--card-background-color,#fff));border-radius:var(--ha-card-border-radius,12px);" +
     "border:1px solid var(--error-color,#db4437);font-size:14px}";
 
+  // Hauteur réglée (section, pile horizontale…) : transmise à la carte, comme pour une carte
+  // native. Pas dans une image (.element) : l'élément prendrait la hauteur de l'image.
+  const CARD_STYLE = ":host(:not(.element)),.dp-noted,hui-card{height:100%}hui-card{display:block}";
+
   const MDI_PLUS = "M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z";
 
   class DeclutterPlusBase extends HTMLElement {
@@ -2718,18 +4695,21 @@
       this._hass = null;
       this._child = null;
       this._children = [];
+      this._listed = false; // _children : cartes d'un template affichées une à une (éditeur)
       this._frame = null;
       this._frames = [];
       this._rendered = null;
       this._signature = null;
+      this._addMode = null; // bouton sous l'aperçu : « add », « paste » ou aucun
       this._editMode = false;
       this._preview = false;
+      this._layout = undefined;
       this._inEditor = false;
       this._deferred = false;
       this._onLibrary = this._build.bind(this);
       this.attachShadow({ mode: "open" });
       const style = document.createElement("style");
-      style.textContent = BASE_STYLE;
+      style.textContent = BASE_STYLE + (this.constructor.kind === "card" ? CARD_STYLE : "");
       this.shadowRoot.appendChild(style);
     }
 
@@ -2751,7 +4731,7 @@
     set hass(hass) {
       const first = !this._hass;
       this._hass = hass;
-      if (first) installDeleteGuard(hass);
+      if (first) installGuard(hass);
       this._children.forEach(function (child) {
         child.hass = hass;
       });
@@ -2787,6 +4767,16 @@
       return this._preview;
     }
 
+    // « grid » dans une section, où HA fixe la hauteur, « panel » en pleine page, sinon rien
+    set layout(v) {
+      this._layout = v;
+      if (this._child && this._child.localName === "hui-card" && followsLayout(this._rendered.config)) this._child.layout = v;
+    }
+
+    get layout() {
+      return this._layout;
+    }
+
     connectedCallback() {
       this._entry().listeners.add(this._onLibrary);
       liveCards.add(this);
@@ -2817,7 +4807,8 @@
         const tag = el.localName;
         // l'aperçu de la popup peut être dans une hui-section : remonter jusqu'au bout
         if (tag === "hui-dialog-edit-card" || tag === "hui-card-preview" || tag === "hui-card-element-editor") return true;
-        if (tag === "hui-root") return false;
+        // carte du template d'une autre carte Declutter Plus : elle se modifie dans son éditeur
+        if (tag === "hui-root" || tag === CARD_TAG) return false;
         el = el.parentNode || el.host;
       }
       return false;
@@ -2832,7 +4823,10 @@
           this._signature = null;
         }
       }
-      const entry = this._entry();
+      const lovelace = findLovelace(this);
+      // boîte d'édition : une autre extension peut y montrer une version d'avant un renommage
+      const own = this._inEditor ? followMoves(this._config, lovelace, dialogSession()) : this._config;
+      const entry = libraryEntry(own.library || SHARED_DASHBOARD);
       if (!helpers || !entry.loaded) {
         // Création asynchrone : on redemandera une reconstruction au parent pour
         // qu'il relise getGridOptions (vue sections).
@@ -2847,7 +4841,7 @@
         return;
       }
       const lang = resolveLang(this._hass);
-      const name = this._config.template;
+      const name = own.template;
 
       if (!name && this._config.paste && this.constructor.kind === "card") {
         this._show({ config: this._config.paste, grid_options: null }, lang, "paste");
@@ -2859,24 +4853,24 @@
         this._syncAddButton(lang, null);
         return;
       }
-      const lovelace = findLovelace(this);
-      const found = allTemplates(entry, lovelace && lovelace.config)[name];
+      const session = this._editable() ? dialogSession() : null;
+      if (session && session.creations[templateId(entry.path, name)]) {
+        // template en cours de création : carte collée, et de quoi le remplir
+        if (isObject(this._config.paste)) this._show({ config: this._config.paste, grid_options: null }, lang, "add");
+        else {
+          this._clear();
+          this._syncAddButton(lang, "add");
+        }
+        return;
+      }
+      const found = allTemplates(entry, lovelace)[name];
       const tpl = found && normalizeTemplate(found.raw);
       if (!tpl) {
-        const pending = previewBus.pendingDraft;
-        if (this._editable() && pending && pending.name === name) {
-          if (isObject(this._config.paste)) this._show({ config: this._config.paste, grid_options: null }, lang, "add");
-          else {
-            this._clear();
-            this._syncAddButton(lang, "add");
-          }
-          return;
-        }
-        this._showError(missingText(lang, entry, name));
+        this._showError(missingText(lang, entry, name, found));
         this._syncAddButton(lang, null);
         return;
       }
-      const id = entry.path + "/" + name;
+      const id = templateId(entry.path, name);
       const chain = this._config[CHAIN_KEY] || [];
       if (chain.indexOf(id) !== -1) {
         this._showError(tSub(lang, "templateLoop", { name: name }));
@@ -2886,8 +4880,15 @@
         this._showError(tSub(lang, "kindMismatch", { name: name, kind: tpl.kind }));
         return;
       }
-      const rendered = renderTemplate(tpl, listToObject(this._config.variables));
+      let rendered;
+      try {
+        rendered = renderTemplate(tpl, listToObject(this._config.variables));
+      } catch (e) {
+        this._showError(tSub(lang, "tooLarge", { name: name }));
+        return;
+      }
       if (tpl.kind === "card") rendered.config = asGrid(rendered.config);
+      if (isStack(rendered.config) && !this._editable()) rendered.config.cards = rendered.config.cards.filter(isGivenCard);
       // cartes Declutter Plus imbriquées : elles reçoivent les templates qui les
       // contiennent, pour s'arrêter si l'un d'eux se contient lui-même (boucle sans fin)
       walkConfig(rendered.config, function (node) {
@@ -2899,15 +4900,13 @@
     }
 
     _createChild(kind, config) {
-      if (kind === "card" && !this._editable() && !isStack(config) && config.type !== GRID_TYPE) {
-        if (this._preview && isBubblePopup(config)) {
-          const note = document.createElement("div");
-          note.className = "dp-hidden";
-          note.textContent = tSub(resolveLang(this._hass), "hiddenCards", { count: 1 });
-          note.title = t(resolveLang(this._hass), "hiddenCardsHint");
-          return note;
-        }
-        return createHuiCard(config, this._hass, this._preview && !isHiddenOutsideEdit(config));
+      // une pile n'a besoin de son propre conteneur que pour ses conditions d'affichage
+      const plain = isStack(config) || config.type === GRID_TYPE;
+      if (kind === "card" && !this._editable() && (!plain || isHiddenOutsideEdit(config))) {
+        if (this._preview && isBubblePopup(config)) return createHiddenNote(this._hass, [], 1);
+        const card = createHuiCard(config, this._hass, this._preview && !isHiddenOutsideEdit(config));
+        if (followsLayout(config)) card.layout = this._layout;
+        return card;
       }
       return createChild(kind, config);
     }
@@ -2922,13 +4921,15 @@
           const list = this._editable() && isStack(rendered.config);
           const cards = list ? rendered.config.cards : [rendered.config];
           this._mount(
-            cards.map((config) =>
-              this._editable() && isBubblePopup(config) ? createPopupPlaceholder(config, lang) : this._createChild(this.constructor.kind, config)
-            ),
+            cards.map((config) => {
+              if (!isGivenCard(config)) return createEmptyCard();
+              return this._editable() && isBubblePopup(config) ? createPopupPlaceholder(config, lang) : this._createChild(this.constructor.kind, config);
+            }),
             list ? rendered.config.type : null,
             cards,
             list ? rendered.config.title : null
           );
+          if (this.constructor.kind === "card") this._announceSize();
         } catch (e) {
           this._showError(tSub(lang, "error", { message: e.message }));
         }
@@ -2936,11 +4937,30 @@
       this._syncAddButton(lang, button);
     }
 
+    // Boutons de l'aperçu, après un changement d'écran à gauche
+    _syncTools() {
+      const picking = this._isPicking();
+      this._frames.forEach(function (frame) {
+        if (frame.localName === "hui-card-edit-mode") frame.hiddenOverlay = picking;
+        else if (frame.className === "dp-frame") frame.firstChild.hidden = picking;
+      });
+      const sortable = this.shadowRoot.querySelector("ha-sortable");
+      if (sortable) sortable.disabled = picking;
+      this._syncAddButton(resolveLang(this._hass), this._addMode);
+    }
+
+    // « Choisir un template » affiché à gauche : rien à modifier dans l'aperçu
+    _isPicking() {
+      const editor = this._editable() ? editorFor(this._config) : null;
+      return !!editor && editor._currentView() === VIEW_PICK;
+    }
+
     // Bouton pointillé sous l'aperçu (éditeur uniquement), comme Bubble Card
     _syncAddButton(lang, mode) {
       let btn = this.shadowRoot.querySelector(".dp-add:not(.dp-import)");
       let importBtn = this.shadowRoot.querySelector(".dp-import");
-      if (!this._editable() || !mode) {
+      this._addMode = mode;
+      if (!this._editable() || !mode || this._isPicking()) {
         if (btn) btn.remove();
         if (importBtn) importBtn.remove();
         return;
@@ -3025,16 +5045,12 @@
         "ll-duplicate-card": "duplicate",
         "ll-copy-card": "copy",
         "ll-cut-card": "cut", // HA 2026.11 et plus ; avant : « ll-copy-card » + « ll-delete-card »
-        "ll-paste-card": "pasteAfter",
-        "ll-move-card": null,
-        "ll-move-to-section": null,
-        "ll-change-grid-options": "resize"
+        "ll-paste-card": "pasteAfter"
       };
       Object.keys(map).forEach(function (type) {
         frame.addEventListener(type, function (ev) {
           ev.stopPropagation();
-          const detail = ev.detail || {};
-          if (map[type]) previewAction(map[type], { config: self._config, index: index, gridOptions: detail.gridOptions, hass: self._hass });
+          previewAction(map[type], { config: self._config, index: index, hass: self._hass });
         });
       });
       frame.appendChild(child);
@@ -3048,6 +5064,7 @@
       this._signature = signature;
       this._children = children;
       this._child = children[0] || null;
+      this._listed = !!listType;
       this._frames = [];
       children.forEach(function (child, index) {
         child.addEventListener("ll-rebuild", function (ev) {
@@ -3058,7 +5075,8 @@
         });
         if (self._hass) child.hass = self._hass;
         child.editMode = self._editMode;
-        child.preview = self._preview;
+        // hui-card : déjà réglé à sa création, selon ce que la carte montre en mode édition
+        if (child.localName !== "hui-card") child.preview = self._preview;
         self._frames.push(self._wrap(child, index));
       });
       let frame = this._frames[0];
@@ -3069,6 +5087,7 @@
         const cells = this._frames.map(function (f, i) {
           const cell = document.createElement("div");
           cell.className = "dp-cell";
+          if (listType && listType !== "vertical-stack" && followsLayout(configs[i])) children[i].layout = "grid";
           cell.appendChild(f);
           frame.appendChild(cell);
           return { el: cell, config: configs[i], card: children[i] };
@@ -3082,9 +5101,17 @@
           box.appendChild(frame);
           frame = box;
         }
+      } else if (this._preview && children[0].localName === "hui-card" && isHiddenOutsideEdit(configs[0])) {
+        // carte masquée par ses conditions : dite en mode édition, comme dans une grille
+        const box = document.createElement("div");
+        box.className = "dp-noted";
+        box.appendChild(frame);
+        box.appendChild(createHiddenNote(this._hass, children, 0));
+        frame = box;
       }
       this._frame = frame;
       this.shadowRoot.insertBefore(frame, this.shadowRoot.querySelector(".dp-add"));
+      if (this._isPicking()) this._syncTools();
     }
 
     // Réorganisation par glisser-déposer : ha-sortable de HA (souris et tactile),
@@ -3159,10 +5186,19 @@
       const own = this._rendered && this._rendered.grid_options;
       let inner;
       try {
-        if (this._child && typeof this._child.getGridOptions === "function") inner = this._child.getGridOptions();
+        // aperçu d'un template à plusieurs cartes : _child n'est que la première
+        if (this._child && !this._listed && typeof this._child.getGridOptions === "function") inner = this._child.getGridOptions();
       } catch (e) {}
       if (!own && !inner) return undefined;
-      return Object.assign({}, inner || {}, own || {});
+      return Object.assign({}, inner || {}, numericSize(own || {}));
+    }
+
+    // Taille changée (template modifié) : la section de HA la relit à cet événement
+    _announceSize() {
+      const size = JSON.stringify(this.getGridOptions() || null);
+      const changed = this._size !== undefined && size !== this._size;
+      this._size = size;
+      if (changed && this.isConnected && !this._inEditor) fireEvent(this, "card-updated", {});
     }
 
     getLayoutOptions() {
@@ -3204,9 +5240,11 @@
     }
 
     _createChild(kind, config) {
-      // picture-elements positionne l'hôte : on lui transfère le style du template
+      // picture-elements positionne l'hôte : on lui transfère le style du template, sauf ce que
+      // cette carte règle elle-même
       const inner = Object.assign({}, config);
       const host = this;
+      const own = isObject(this._config.style) ? this._config.style : {};
       // retire les propriétés posées par le template précédent
       (this._appliedStyle || []).forEach(function (prop) {
         host.style.removeProperty(prop);
@@ -3214,6 +5252,7 @@
       this._appliedStyle = [];
       if (isObject(inner.style)) {
         Object.keys(inner.style).forEach(function (prop) {
+          if (hasVar(own, prop)) return;
           host.style.setProperty(prop, inner.style[prop]);
           host._appliedStyle.push(prop);
         });
@@ -3326,6 +5365,22 @@
     @media (max-width:600px) { .row-thumb { width:100%; height:110px; } }
   `;
 
+  // Redessine un panneau sans couper une saisie : le focus et le curseur reviennent dans le même
+  // champ (comptage des utilisations, corbeille ou autre onglet qui arrivent pendant la frappe).
+  function keepFocus(root, draw) {
+    const fields = function () {
+      return Array.from(root.querySelectorAll("input.text, select.text"));
+    };
+    const active = root.activeElement;
+    const rank = active ? fields().indexOf(active) : -1;
+    const caret = rank !== -1 && active.localName === "input" ? [active.selectionStart, active.selectionEnd] : null;
+    draw();
+    const field = rank === -1 ? null : fields()[rank];
+    if (!field || field.localName !== active.localName) return;
+    field.focus({ preventScroll: true });
+    if (caret) field.setSelectionRange(caret[0], caret[1]);
+  }
+
   const VIEW_HOME = "home";
   const VIEW_CREATE = "create";
   const VIEW_PICK = "pick";
@@ -3336,6 +5391,7 @@
     constructor() {
       super();
       this._config = {};
+      this._source = null; // la même, telle qu'elle est dans la boîte d'édition
       this._hass = null;
       this.lovelace = null; // LovelaceConfig transmise par HA
       this._search = "";
@@ -3348,35 +5404,58 @@
       this._librarySignature = null;
       this._backup = undefined;
       this._view = null; // écran choisi ; null = déduit de la config
+      this._picking = false; // « Choisir un template » affiché
       this._busy = false; // écriture en cours
       this._draftCreate = null; // saisie de l'écran de création
       this._manageOpen = null; // template déplié dans l'écran de gestion
-      this._usage = null; // utilisations par template (écran de gestion)
+      this._usage = null; // utilisations par template (écran de gestion) ; undefined = comptage en cours
+      this._counting = null; // le dernier comptage demandé
       this._update = null; // fichier plus récent sur le serveur
       this._folds = {}; // blocs déroulants ouverts
-      this._trash = undefined; // corbeille (undefined = à relire)
+      this._trash = null; // éléments de la corbeille ; null = pas encore lue
+      this._trashRead = false; // à jour, ou lecture en cours
       this._decl = null; // templates decluttering-card à proposer, pour cette ouverture
-      this._declHidden = false;
+      this._shownSession = null; // session de la carte affichée (voir _session)
+      this._attached = false; // déjà affiché une fois
       // ne redessiner que si les templates ont vraiment changé
       this._onLibrary = (entry) => {
         const signature = JSON.stringify([entry.error ? 1 : 0, entry.legacy, entry.templates]);
         if (signature === this._librarySignature) return;
         this._librarySignature = signature;
+        this._checkCreated();
         this._render();
       };
       this.attachShadow({ mode: "open" });
     }
 
     setConfig(config) {
-      if (this._built && this._draftCreate && !this._templateByName(config.template)) {
-        // saisie du nom en cours : ne pas redessiner (perte du focus)
-        this._config = Object.assign({}, config);
-        return;
+      const previous = this._config;
+      const before = this._entry();
+      const session = dialogSession() || this._session();
+      const other = !!this._shownSession && this._shownSession !== session;
+      this._shownSession = session;
+      this._config = Object.assign({}, followMoves(config, this._dash(), session));
+      this._source = config;
+      this._hookSave();
+      if (other) {
+        // HA garde le même éditeur pour une carte Declutter Plus ouverte par-dessus celle-ci
+        this._draftCreate = null;
+        this._message = null;
+        this._backup = undefined;
       }
-      const templateChanged = !this._built || this._config.template !== config.template || !!this._config.paste !== !!config.paste;
-      this._config = Object.assign({}, config);
-      if (templateChanged) {
+      const entry = this._entry();
+      if (entry !== before) {
+        // `library` changée : lire la nouvelle et suivre désormais ses modifications
+        if (before.listeners.delete(this._onLibrary)) entry.listeners.add(this._onLibrary);
+        if (this._hass) loadLibrary(this._hass, entry.path).then(this._onLibrary);
+      }
+      // saisie du nom en cours : ne pas redessiner (perte du focus)
+      const draft = this._draftCreate;
+      const name = this._config.template;
+      if (this._built && entry === before && draft && (name || "") === (draft.known || draft.before.template || "")) return;
+      if (!this._built || other || entry !== before || previous.template !== name || !!previous.paste !== !!config.paste) {
         this._view = null;
+        this._draftCreate = null;
         this._render();
       } else {
         this._updateVariablesForm();
@@ -3392,7 +5471,7 @@
         return;
       }
       if (first) {
-        installDeleteGuard(hass);
+        installGuard(hass);
         this._checkDecluttering(hass);
         checkForUpdate(hass).then((update) => {
           if (!update) return;
@@ -3420,15 +5499,19 @@
     connectedCallback() {
       this._entry().listeners.add(this._onLibrary);
       previewBus.editors.push(this);
+      if (this._attached) {
+        // retour d'un autre onglet de la boîte : les templates ont pu changer entre-temps
+        this._checkCreated();
+        this._render();
+      }
+      this._attached = true;
+      this._syncSaveButton();
     }
 
     disconnectedCallback() {
       this._entry().listeners.delete(this._onLibrary);
-      this._syncSaveButton(false);
-      if (this._manage) {
-        this._manage.dialog.remove();
-        this._manage = null;
-      }
+      this._syncSaveButton();
+      this._closeManage();
       const i = previewBus.editors.indexOf(this);
       if (i !== -1) previewBus.editors.splice(i, 1);
     }
@@ -3441,15 +5524,33 @@
       return libraryEntry(this._path());
     }
 
-    _lovelaceObj() {
-      return findLovelace(this);
+    // Session de la carte donnée par setConfig : quand une écriture se termine, la boîte peut être
+    // fermée, ou montrer une autre carte
+    _session() {
+      if (!this._shownSession) this._shownSession = dialogSession() || newSession(null);
+      return this._shownSession;
     }
 
-    _dashConfig() {
-      const ll = this._lovelaceObj();
-      if (ll) return ll.config;
-      if (isObject(this.lovelace) && Array.isArray(this.lovelace.views)) return this.lovelace;
-      return null;
+    // Template que cette carte va créer : nom déjà saisi, pas encore écrit
+    _creation() {
+      const name = this._config.template;
+      return (name && this._session().creations[templateId(this._path(), name)]) || null;
+    }
+
+    // Dashboard où la boîte a été ouverte, même si la page en affiche un autre depuis
+    _lovelaceObj() {
+      return openedOn(this._session().opening);
+    }
+
+    // Son adresse ; null : inconnue
+    _dashboard() {
+      return dashboardPath(this._lovelaceObj());
+    }
+
+    // Le même, ou à défaut { config } : celle que HA donne à l'éditeur
+    _dash() {
+      const given = isObject(this.lovelace) && Array.isArray(this.lovelace.views) ? { config: this.lovelace } : null;
+      return this._lovelaceObj() || given;
     }
 
     _lang() {
@@ -3457,28 +5558,55 @@
     }
 
     _templates() {
-      return allTemplates(this._entry(), this._dashConfig());
+      return allTemplates(this._entry(), this._dash());
     }
 
+    // path et given (valeurs de cette carte) sont relevés à la lecture : quand le template est
+    // écrit, l'éditeur peut déjà afficher une autre carte (Declutter Plus imbriquée).
     _templateByName(name) {
       const found = name ? this._templates()[name] : null;
-      return found && normalizeTemplate(found.raw) ? { name: name, found: found } : null;
+      if (!found || !normalizeTemplate(found.raw)) return null;
+      const given = name === this._config.template ? listToObject(this._config.variables) : {};
+      return { name: name, found: found, path: this._path(), given: given };
     }
 
     _current() {
-      return this._templateByName(this._config.template);
+      return this._creation() ? null : this._templateByName(this._config.template);
+    }
+
+    // Template que les boutons de l'aperçu modifient : celui de la carte ou, s'il n'existe pas
+    // encore, celui qu'elle va créer (nom déjà saisi, ou carte collée). draft() en donne un
+    // brouillon neuf. null s'il n'y en a aucun.
+    _target() {
+      const current = this._current();
+      if (current) return { current: current, draft: () => this._draft(current) };
+      const creation = this._creation();
+      if (creation) return { creation: creation, draft: () => this._creationDraft(creation) };
+      const paste = this._config.paste;
+      if (this._config.template || !isObject(paste)) return null;
+      const path = this._path();
+      const description = this._draftCreate ? this._draftCreate.description : "";
+      return { draft: () => Object.assign(draftFromCard(paste, paste.type, path), { description: description }) };
     }
 
     _changed(config) {
-      const previous = this._config;
+      const previous = this._source;
+      const before = this._config;
+      const session = this._session();
       this._config = config;
+      this._source = config;
+      // carte en cours d'enregistrement : c'est la nouvelle config qui doit l'être
+      const at = savingSessions.has(session) ? findCardPath(session.card, previous) : null;
+      if (at) session.card = withPath(session.card, at, withChanges(getPath(session.card, at), before, config));
+      const shown = dialogSession() === session;
       if (!this._headless) {
-        fireEvent(this, "config-changed", { config: config });
+        // boîte ouverte depuis sur une autre carte : HA, qui écoute encore, la remplacerait par celle-ci
+        if (shown || this.isConnected) fireEvent(this, "config-changed", { config: config });
         return;
       }
-      // mode YAML : aucun éditeur graphique n'écoute, la boîte de HA est mise à jour
-      if (sameConfig(previous, config) || pushDialogConfig(previous, config) || !config.template) return;
-      showToast(tSub(this._lang(), "notLinked", { name: config.template }));
+      // éditeur détaché : HA ne l'écoute pas, la boîte est mise à jour directement
+      if (sameConfig(previous, config) || (shown && pushDialogConfig(previous, config)) || at) return;
+      if (config.template) showToast(tSub(this._lang(), "notLinked", { name: config.template }));
     }
 
     _el(tag, attrs, children) {
@@ -3512,8 +5640,8 @@
 
     _notify(text, type) {
       this._message = text ? { text: text, type: type } : null;
-      // mode YAML : pas de panneau, l'erreur passe par un toast
-      if (this._headless && text && type === "err") showToast(text);
+      // pas de panneau, ou boîte fermée depuis : une erreur doit se voir quand même
+      if (text && (this._headless || (type === "err" && !this.isConnected))) showToast(text);
       this._render();
     }
 
@@ -3522,7 +5650,7 @@
       if (view === VIEW_MANAGE) {
         // la gestion s'ouvre en popup, au-dessus de la fenêtre d'édition
         this._usage = null;
-        this._trash = undefined;
+        this._trashRead = false;
         this._openManage();
         return;
       }
@@ -3530,48 +5658,23 @@
       this._render();
     }
 
-    // Popup native (<dialog> modal) : passe au-dessus de la boîte de Home Assistant
     _openManage() {
-      if (this._manage) {
-        this._renderManagePopup();
-        return;
-      }
-      const dialog = document.createElement("dialog");
-      dialog.style.cssText =
-        "padding:0;border:none;border-radius:24px;width:min(880px,96vw);max-height:90vh;overflow:auto;" +
-        "background:var(--card-background-color,#fff);color:var(--primary-text-color);font-family:var(--ha-font-family-body,Roboto,sans-serif)";
-      const host = document.createElement("div");
-      const root = host.attachShadow({ mode: "open" });
-      dialog.appendChild(host);
-      dialog.addEventListener("cancel", (ev) => {
-        ev.preventDefault();
-        this._closeManage();
-      });
-      // dans <home-assistant> : c'est là que les cartes natives des miniatures trouvent
-      // leurs données (contexte), et non plus dans hass
-      const app = haHost();
-      ((app && app.shadowRoot) || document.body).appendChild(dialog);
-      holdEscape(dialog);
-      this._manage = { dialog: dialog, root: root };
-      try {
-        dialog.showModal();
-      } catch (e) {
-        dialog.setAttribute("open", "");
+      if (!this._manage) {
+        // dans <home-assistant> : c'est là que les cartes natives des miniatures trouvent
+        // leurs données (contexte), et non plus dans hass
+        const app = haHost();
+        this._manage = openPopup((app && app.shadowRoot) || document.body, "min(880px,96vw)", () => {
+          this._manage = null;
+          this._manageOpen = null;
+          this._manageEdit = null;
+          if (this.isConnected) this._render();
+        });
       }
       this._renderManagePopup();
     }
 
     _closeManage() {
-      const manage = this._manage;
-      if (!manage) return;
-      this._manage = null;
-      this._manageOpen = null;
-      this._manageEdit = null;
-      try {
-        manage.dialog.close();
-      } catch (e) {}
-      manage.dialog.remove();
-      this._render();
+      if (this._manage) this._manage.close();
     }
 
     _renderManagePopup() {
@@ -3579,21 +5682,23 @@
       if (!manage || !this._hass) return;
       const lang = this._lang();
       const root = manage.root;
-      root.innerHTML = "";
-      root.appendChild(this._el("style", { text: EDITOR_STYLE + MANAGE_POPUP_STYLE }));
-      const close = this._el("button", { class: "popup-close", type: "button", title: t(lang, "close"), text: "✕" });
-      close.addEventListener("click", () => this._closeManage());
-      root.appendChild(this._el("div", { class: "popup-head" }, [this._el("h2", { text: t(lang, "manageTitle") }), close]));
-      const body = this._el("div", { class: "popup-body" });
-      if (this._message) body.appendChild(this._el("div", { class: "notice " + (this._message.type || ""), text: this._message.text }));
-      body.appendChild(this._renderManage(lang));
-      root.appendChild(body);
+      keepFocus(root, () => {
+        root.innerHTML = "";
+        root.appendChild(this._el("style", { text: EDITOR_STYLE + MANAGE_POPUP_STYLE }));
+        const close = this._el("button", { class: "popup-close", type: "button", title: t(lang, "close"), text: "✕" });
+        close.addEventListener("click", () => this._closeManage());
+        root.appendChild(this._el("div", { class: "popup-head" }, [this._el("h2", { text: t(lang, "manageTitle") }), close]));
+        const body = this._el("div", { class: "popup-body" });
+        if (this._message) body.appendChild(this._el("div", { class: "notice " + (this._message.type || ""), text: this._message.text }));
+        body.appendChild(this._renderManage(lang));
+        root.appendChild(body);
+      });
+      this._trimThumbs();
     }
 
     _currentView() {
       if (this._view) return this._view;
-      const pending = previewBus.pendingDraft;
-      if (this._draftCreate && pending && this._config.template === pending.name && !this._current()) return VIEW_CREATE;
+      if (this._draftCreate || this._creation()) return VIEW_CREATE;
       if (this._config.template) return VIEW_CARD;
       if (this._config.paste) return VIEW_CREATE;
       return VIEW_HOME;
@@ -3601,10 +5706,14 @@
 
     _render() {
       if (!this._hass || this._headless) return;
-      const lang = this._lang();
-      this._lastLang = lang;
+      this._lastLang = this._lang();
       this._built = true;
-      const root = this.shadowRoot;
+      keepFocus(this.shadowRoot, () => this._draw(this.shadowRoot, this._lastLang));
+      if (this._manage) this._renderManagePopup();
+      this._trimThumbs();
+    }
+
+    _draw(root, lang) {
       root.innerHTML = "";
       this._previews = [];
       root.appendChild(this._el("style", { text: EDITOR_STYLE }));
@@ -3625,14 +5734,21 @@
       }
       const entry = this._entry();
       if (entry.error) root.appendChild(this._el("div", { class: "notice err", text: missingText(lang, entry) }));
-      this._renderDeclutteringOffer(root, lang);
+      this._offer = this._el("div");
+      root.appendChild(this._offer);
+      this._renderDeclutteringOffer(lang);
       const view = this._currentView();
       this._syncSaveButton();
+      if (this._picking !== (view === VIEW_PICK)) {
+        this._picking = view === VIEW_PICK;
+        liveCards.forEach(function (card) {
+          if (card._editable()) card._syncTools();
+        });
+      }
       if (view === VIEW_CARD) root.appendChild(this._renderCard(lang));
       else if (view === VIEW_CREATE) root.appendChild(this._renderCreate(lang));
       else if (view === VIEW_PICK) root.appendChild(this._renderPick(lang));
       else root.appendChild(this._renderHome(lang));
-      if (this._manage) this._renderManagePopup();
       // version chargée : repère simple quand le navigateur garde un ancien fichier
       root.appendChild(this._el("div", { class: "version", text: "Declutter Plus v" + VERSION + " · build " + BUILD }));
     }
@@ -3653,14 +5769,9 @@
 
     _backLink(lang) {
       const back = this._link("← " + t(lang, "back"), () => {
-        if (this._draftCreate) {
-          this._draftCreate = null;
-          setPendingDraft(null);
-          if (this._config.template && !this._templateByName(this._config.template)) {
-            this._view = null;
-            this._changed(Object.assign({}, this._config, { template: "" }));
-          }
-        }
+        const draft = this._draftCreate;
+        this._draftCreate = null;
+        if (draft) this._nameCreation(draft, false);
         this._go(null);
       });
       back.classList.add("back");
@@ -3701,9 +5812,8 @@
       );
       box.appendChild(choices);
       if (!admin) box.appendChild(this._el("div", { class: "help", text: t(lang, "adminOnly") }));
-      if (count && admin) {
-        box.appendChild(this._el("div", { class: "links" }, [this._link(t(lang, "manageTemplates"), () => this._go(VIEW_MANAGE))]));
-      }
+      // sans template aussi : corbeille, import d'un fichier
+      if (admin) box.appendChild(this._el("div", { class: "links" }, [this._link(t(lang, "manageTemplates"), () => this._go(VIEW_MANAGE))]));
       return box;
     }
 
@@ -3715,25 +5825,33 @@
       box.appendChild(this._el("h3", { text: t(lang, "createTitle") }));
       if (this._config.paste) box.appendChild(this._el("div", { class: "notice", text: t(lang, "pasteIntoCreate") }));
 
-      const draft = this._draftCreate || { name: "", description: "", scope: this._defaultScope() };
+      const draft = this._draftCreate || this._creation() || {
+        name: "",
+        description: "",
+        path: this._path(),
+        session: this._session(),
+        before: { template: this._config.template, variables: this._config.variables }
+      };
       this._draftCreate = draft;
-      this._hookSave();
 
       const nameInput = this._el("input", { class: "text", placeholder: t(lang, "namePlaceholder") });
       nameInput.value = draft.name;
       const nameState = this._el("div", { class: "help" });
       const syncName = () => {
-        if (this._draftCreate !== draft) return; // création terminée ou abandonnée
-        draft.name = nameInput.value.trim();
         let error = null;
         if (!draft.name) error = t(lang, "nameNeeded");
-        else if (!NAME_RE.test(draft.name)) error = t(lang, "invalidName");
-        else if (this._templateByName(draft.name)) error = tSub(lang, "nameTaken", { name: draft.name });
+        else if (!isValidName(draft.name)) error = t(lang, "invalidName");
+        else if (this._templateByName(draft.name) || findCreation(draft.session, templateId(draft.path, draft.name), draft)) error = tSub(lang, "nameTaken", { name: draft.name });
         nameState.textContent = error || t(lang, "nameHint");
         nameState.classList.toggle("err", !!error && !!draft.name);
-        this._updatePendingDraft(error ? null : draft);
+        return !error;
       };
-      nameInput.addEventListener("input", syncName);
+      nameInput.addEventListener("input", () => {
+        if (this._draftCreate !== draft) return; // création terminée ou abandonnée
+        draft.name = nameInput.value.trim();
+        this._nameCreation(draft, syncName());
+      });
+      syncName();
       box.appendChild(this._el("label", { class: "lbl", text: t(lang, "fieldName") }));
       box.appendChild(nameInput);
       box.appendChild(nameState);
@@ -3743,8 +5861,6 @@
       descInput.addEventListener("input", function () {
         draft.description = descInput.value;
       });
-      // état initial du nom (message, aperçu) une fois les champs posés
-      setTimeout(syncName, 0);
       box.appendChild(this._el("label", { class: "lbl", text: t(lang, "fieldDescription") }));
       box.appendChild(descInput);
 
@@ -3756,10 +5872,12 @@
       return box;
     }
 
-    // Sans template (accueil, choix, gestion, nom pas encore valide), le bouton
-    // Enregistrer de la popup de Home Assistant n'a pas de sens : on le masque.
-    _syncSaveButton(hide) {
-      if (hide === undefined) hide = !this._config.template;
+    // Sans template choisi (accueil, choix, nom pas encore valide), le bouton Enregistrer de la
+    // popup de Home Assistant n'a pas de sens : on le masque. Éditeur retiré de la page (mode
+    // code, autre onglet) : le bouton revient, et _beforeSave vérifie.
+    _syncSaveButton() {
+      const view = this._currentView();
+      const hide = this.isConnected && (view === VIEW_HOME || view === VIEW_PICK || (view === VIEW_CREATE && !this._creation()));
       const dialog = activeEditDialog();
       const root = dialog && dialog.shadowRoot;
       if (!root) return;
@@ -3774,73 +5892,162 @@
       }
     }
 
-    // Nom valide : la carte pointe vers le futur template (Enregistrer devient actif)
-    // et l'aperçu propose d'ajouter des cartes. Nom invalide : on revient à vide.
-    _updatePendingDraft(draft) {
-      const name = draft ? draft.name : "";
-      // brouillon partagé par référence : description et stockage restent à jour
-      if (draft) draft.paste = this._config.paste || null;
-      setPendingDraft(draft || null);
-      if ((this._config.template || "") === name) return;
-      const next = Object.assign({}, this._config, { template: name });
-      delete next.variables;
-      this._changed(next);
+    // Le template en cours de création est écrit, par cet éditeur ou depuis l'aperçu (éditeur
+    // détaché), ou il est arrivé dans la bibliothèque alors que la réponse à son écriture s'est
+    // perdue : la création est terminée, son nom n'est plus « déjà pris ».
+    _checkCreated() {
+      const creation = this._draftCreate || this._creation();
+      if (!creation) return;
+      const found = creation.tries ? this._templateByName(creation.name) : null;
+      if (creation.done || (found && versionSeen(creation.tries, creation.name, found.found.raw) !== found.found.raw)) this._endCreation(creation);
+    }
+
+    _endCreation(creation) {
+      creation.done = true;
+      setCreation(creation, null);
+      if (this._draftCreate !== creation) return;
+      this._draftCreate = null;
+      this._view = null;
+    }
+
+    // Nom valide : la carte pointe vers le futur template (Enregistrer devient actif) et l'aperçu
+    // propose d'ajouter des cartes. Sinon, ou création abandonnée : elle redevient ce qu'elle était.
+    _nameCreation(draft, valid) {
+      draft.paste = this._config.paste || null;
+      setCreation(draft, valid ? draft.name : null);
+      const own = valid ? { template: draft.name } : draft.before;
+      const next = Object.assign({}, this._config);
+      ["template", "variables"].forEach(function (key) {
+        if (own[key] === undefined) delete next[key];
+        else next[key] = own[key];
+      });
+      if (!sameConfig(next, this._config)) this._changed(next);
+      // template introuvable recréé sous le même nom : la carte est la même, mais il reste à écrire
+      else if (valid) forceDialogDirty(activeEditDialog());
       this._syncSaveButton();
     }
 
-    // Enregistrer (Home Assistant) crée le template en cours s'il n'existe pas encore.
-    // La carte collée est alors dans le template : elle est retirée de la carte.
+    // Enregistrer de Home Assistant passe d'abord par _saveCard (une fois par ouverture)
     _hookSave() {
       const dialog = activeEditDialog();
       const params = dialog && dialog._params;
       if (!params || typeof params.saveCardConfig !== "function" || params.saveCardConfig.__declutterPlus) return;
-      const original = params.saveCardConfig;
+      const original = params.saveCardConfig.whole || params.saveCardConfig;
+      const session = this._session();
       const editor = this;
       const hooked = function (cardConfig) {
-        const args = Array.from(arguments);
-        const self = this;
-        const pending = previewBus.pendingDraft;
-        const next = clone(cardConfig);
-        let used = false;
-        // la carte peut être dans une pile
-        if (pending && !editor._templateByName(pending.name)) {
-          walkConfig(next, function (node) {
-            if (!isTemplateCard(node) || node.template !== pending.name) return;
-            delete node.paste;
-            used = true;
+        const args = Array.from(arguments).slice(1);
+        dialogSession(); // boîte rouverte par une autre extension : le dashboard a pu changer
+        return untilClosed(editor._hass, (isLeft) => {
+          return editor._saveCard(session, cardConfig, (config) => {
+            // carte d'une autre extension, déjà quittée (pop-up de Bubble Card) : elle ne la reprendra pas
+            if (isLeft() && !session.parent && !session.isPage) throw readableError(t(editor._lang(), "notSaved"));
+            return original.apply(this, [config].concat(args));
           });
-        }
-        if (!used) return original.apply(self, args);
-        return editor._createFromDraft(pending, []).then(function () {
-          return original.apply(self, [next].concat(args.slice(1)));
         });
       };
       hooked.__declutterPlus = true;
+      hooked.session = session;
       try {
         params.saveCardConfig = hooked;
       } catch (e) {}
     }
 
-    // Crée le template en cours avec des cartes (carte collée en premier).
-    _createFromDraft(pending, cards) {
-      const list = (isObject(pending.paste) ? [pending.paste] : []).concat(cards);
-      const ed = {
-        originalName: null,
-        originScope: null,
-        name: pending.name,
-        description: pending.description || "",
-        kind: "card",
-        scope: SCOPE_SHARED,
-        card: { type: GRID_TYPE, cards: list.map(cleanCard) },
-        vars: [],
-        extraDefaults: {},
-        fields: {},
-        grid_options: null
+    // Enregistre par HA (save) la carte ou la pile affichée
+    _saveCard(session, cardConfig, save) {
+      session.card = cardConfig;
+      savingSessions.add(session);
+      const prepare = () => this._beforeSave(session);
+      const ready = session.parent ? prepare() : (lastReady = lastReady.then(prepare, prepare));
+      const saved = ready.then(() => (session.parent ? save(session.card) : saveOnDashboard(this._hass, session, save)));
+      const end = function () {
+        savingSessions.delete(session);
       };
-      return this._writeDraft(ed).then(function () {
-        setPendingDraft(null);
+      session.saving = saved.then(end, end);
+      return saved;
+    }
+
+    // Avant l'enregistrement de session.card : attend les écritures en cours, qui peuvent la
+    // changer (template créé ou renommé), crée les templates nommés mais pas encore écrits, et
+    // recommence si une autre écriture a été demandée entre-temps. Une erreur est affichée par HA, qui
+    // n'enregistre alors rien.
+    _beforeSave(session) {
+      const lang = this._lang();
+      const created = new Set(); // templates écrits ici, même si leur relecture a échoué
+      const create = () => {
+        const config = session.card;
+        if (config.type === "custom:" + CARD_TAG && !config.template && !config.paste) throw readableError(t(lang, "templateNeeded"));
+        const creations = new Map();
+        walkConfig(config, function (node) {
+          const id = isTemplateCard(node) ? templateId(node.library, node.template) : null;
+          if (session.creations[id]) creations.set(id, session.creations[id]);
+        });
+        let ready = Promise.resolve();
+        creations.forEach((creation, id) => {
+          ready = ready.then(() => creation.writing || (creation.done ? null : this._createFromDraft(creation, []))).then(() => created.add(id));
+        });
+        return ready;
+      };
+      const prepare = () => {
+        return writesDone()
+          .then(create)
+          .then(() => {
+            if (running.size) return prepare();
+            const lovelace = openedOn(session.opening) || this._dash();
+            const config = clone(followMoves(session.card, lovelace, session));
+            // la carte collée est dans le template (créé à l'instant, ou lors d'un premier essai)
+            walkConfig(config, function (node) {
+              if (!isTemplateCard(node) || !node.template) return;
+              const known = allTemplates(libraryEntry(node.library || SHARED_DASHBOARD), lovelace);
+              if (created.has(templateId(node.library, node.template)) || hasVar(known, node.template)) delete node.paste;
+            });
+            session.card = config;
+          });
+      };
+      return prepare().catch(function (err) {
+        throw new Error(errorText(lang, err));
+      });
+    }
+
+    // Brouillon d'un template en cours de création, avec sa carte collée
+    _creationDraft(creation) {
+      const cards = isObject(creation.paste) ? [cleanCard(creation.paste)] : [];
+      const ed = draftFromCard({ type: GRID_TYPE, cards: cards }, null, creation.path || this._path());
+      creation.tries = creation.tries || newTries();
+      return Object.assign(ed, { name: creation.name, description: creation.description || "", tries: creation.tries });
+    }
+
+    // Écrit le brouillon d'un template à modifier ou à créer (voir _target) ; résout ce brouillon.
+    // Un enregistrement demandé entre-temps attend la fin d'une création (_beforeSave).
+    _writeTarget(target, ed) {
+      const creation = target && target.creation;
+      const written = this._writeDraft(ed).then(() => {
+        if (creation) this._endCreation(creation);
         return ed;
       });
+      if (!creation) return written;
+      const done = function () {
+        if (creation.writing === written) creation.writing = null;
+      };
+      creation.writing = written;
+      written.then(done, done);
+      return written;
+    }
+
+    // Crée un template en cours de création, avec ces cartes après la carte collée
+    _createFromDraft(creation, cards) {
+      return this._writeTarget({ creation: creation }, changeDraft(this._creationDraft(creation), addCards(cards)));
+    }
+
+    // Relie cette carte au template qui vient d'être créé
+    _linkTo(name) {
+      const next = Object.assign({}, this._config, { template: name });
+      delete next.paste;
+      delete next.variables;
+      this._view = null;
+      this._draftCreate = null;
+      this._changed(next);
+      this._render();
     }
 
     // --- Choix d'un template existant
@@ -3860,13 +6067,14 @@
       const current = this._current();
       if (!current) {
         // lecture impossible : déjà signalée en haut du panneau
-        if (!this._entry().error) box.appendChild(this._el("div", { class: "notice err", text: missingText(lang, this._entry(), this._config.template) }));
-        box.appendChild(
-          this._el("div", { class: "links" }, [
-            this._link(t(lang, "changeTemplate"), () => this._go(VIEW_PICK)),
-            isAdmin(this._hass) ? this._link(t(lang, "createTemplate"), () => this._go(VIEW_CREATE)) : null
-          ])
-        );
+        if (!this._entry().error) box.appendChild(this._el("div", { class: "notice err", text: missingText(lang, this._entry(), this._config.template, this._templates()[this._config.template]) }));
+        this._renderBackup(box, lang);
+        const links = [this._link(t(lang, "changeTemplate"), () => this._go(VIEW_PICK))];
+        if (isAdmin(this._hass)) {
+          links.push(this._link(t(lang, "createTemplate"), () => this._go(VIEW_CREATE)));
+          links.push(this._link(t(lang, "manageTemplates"), () => this._go(VIEW_MANAGE)));
+        }
+        box.appendChild(this._el("div", { class: "links" }, links));
         return box;
       }
       const tpl = normalizeTemplate(current.found.raw);
@@ -3899,10 +6107,12 @@
       return box;
     }
 
+    // Une variable sans valeur par défaut ni champ n'est proposée que si son nom en a l'air : un
+    // texte peut contenir des crochets pour une autre raison (JavaScript de button-card…).
     _variableSchema(tpl) {
       const names = new Set(Object.keys(tpl.fields));
-      collectVars(tpl.config).forEach(function (v) {
-        names.add(v);
+      collectVars([tpl.config, tpl.grid_options, tpl.defaults]).forEach(function (v) {
+        if (PLAIN_VAR_RE.test(v)) names.add(v);
       });
       Object.keys(tpl.defaults).forEach(function (v) {
         names.add(v);
@@ -3923,48 +6133,50 @@
       box.appendChild(this._el("div", { class: "help", text: t(lang, "manageHelp") }));
       this._renderLegacy(box, lang);
       this._renderBackup(box, lang);
+      const templates = this._templates();
+      const names = Object.keys(templates).sort();
       box.appendChild(
         this._el("div", { class: "toolbar" }, [
-          this._link(t(lang, "exportAll"), () => this._exportTemplates(Object.keys(this._templates()).sort())),
+          names.length ? this._link(t(lang, "exportAll"), () => this._exportTemplates(names)) : null,
           this._link(t(lang, "importFile"), () => this._importFile())
         ])
       );
 
       if (this._usage === null) {
         this._usage = undefined;
-        countAllTemplateUsages(this._hass, true).then(
-          (usage) => {
-            this._usage = usage;
-            if (this._manage) this._renderManagePopup();
-          },
-          () => {
-            this._usage = false; // comptage impossible
-            if (this._manage) this._renderManagePopup();
-          }
-        );
+        const count = countAllTemplateUsages(this._hass, true);
+        this._counting = count;
+        const counted = (usage) => {
+          if (this._counting !== count) return; // recommencé entre-temps
+          this._usage = usage;
+          if (this._manage) this._renderManagePopup();
+        };
+        count.then(counted, () => counted(false)); // false : comptage impossible
       }
 
-      const templates = this._templates();
-      const names = Object.keys(templates).sort();
+      const nested = this._usage ? nestedUses(this._entry(), this._usage.libraries) : null;
       if (!names.length) box.appendChild(this._el("div", { class: "help", text: t(lang, "noTemplates") }));
+      // renommage écrit, mais réponse perdue : le template déplié a déjà son nouveau nom
+      const edit = this._manageEdit;
+      const moved = edit && edit.name === this._manageOpen && !hasVar(templates, edit.name) && hasVar(templates, edit.ed.name);
+      const opened = moved ? edit.ed.name : this._manageOpen;
       names.forEach((name) => {
         const found = templates[name];
         const tpl = normalizeTemplate(found.raw);
-        const open = this._manageOpen === name;
+        const open = opened === name;
         const row = this._el("div", { class: "tpl-row" + (open ? " open" : "") });
         const cardCount = tpl && isStack(tpl.config) ? tpl.config.cards.length : 1;
-        const sub = [tSub(lang, "cardsInTemplate", { count: cardCount })];
-        if (this._usage) {
-          const usage = this._usage.byName[name];
-          sub.push(tSub(lang, "usedBy", { count: usage ? usage.cards : 0 }));
+        const sub = [tpl ? tSub(lang, "cardsInTemplate", { count: cardCount }) : t(lang, "unreadable")];
+        const usage = this._usage ? usageOf(this._usage, nested, this._which(this._path(), name, found.scope)) : null;
+        if (usage) {
+          sub.push(tSub(lang, "usedBy", { count: usage.cards }));
+          if (usage.templates.length) sub.push(tSub(lang, "usedInTemplates", { count: usage.templates.length }));
           if (this._usage.unread) sub.push(tSub(lang, "usagePartial", { count: this._usage.unread }));
         } else {
           sub.push(t(lang, this._usage === false ? "usageFailed" : "usageLoading"));
         }
         // aperçu du template (miniature mise en cache, créée quand elle est visible)
-        const thumb = this._el("div", { class: "row-thumb" });
-        if (tpl && tpl.kind === "card" && helpers) thumb.appendChild(this._thumbnail(name, tpl));
-        else thumb.appendChild(this._el("div", { class: "none", text: tSub(lang, "noPreview", { kind: tpl ? tpl.kind : "?" }) }));
+        const thumb = this._el("div", { class: "row-thumb" }, [this._thumb(lang, name, tpl)]);
         row.appendChild(
           this._el("div", { class: "tpl-head" }, [
             thumb,
@@ -3973,19 +6185,20 @@
               this._el("div", { class: "tpl-sub", text: sub.join(" · ") })
             ]),
             this._el("div", { class: "tpl-actions" }, [
-              this._link(t(lang, open ? "close" : "edit"), () => {
-                this._manageOpen = open ? null : name;
-                this._manageEdit = null;
-                this._renderManagePopup();
-              }),
-              this._link(t(lang, "duplicate"), () => this._duplicateTemplate(name)),
+              tpl &&
+                this._link(t(lang, open ? "close" : "edit"), () => {
+                  this._manageOpen = open ? null : name;
+                  this._manageEdit = null;
+                  this._renderManagePopup();
+                }),
+              tpl && this._link(t(lang, "duplicate"), () => this._duplicateTemplate(name)),
               this._link(t(lang, "exportOne"), () => this._exportTemplates([name])),
               // original decluttering-card seul : rien à supprimer côté Declutter Plus
               found.scope === SCOPE_LEGACY ? null : this._link(t(lang, "remove"), () => this._deleteByName(name), "danger")
             ])
           ])
         );
-        if (open && tpl) row.appendChild(this._renderTemplateDetail(lang, { name: name, found: found }, tpl));
+        if (open && tpl) row.appendChild(this._renderTemplateDetail(lang, this._templateByName(name), tpl, usage));
         box.appendChild(row);
       });
       box.appendChild(this._renderTrash(lang));
@@ -3995,13 +6208,13 @@
     // --- Corbeille
 
     _renderTrash(lang) {
-      if (this._trash === undefined) {
-        this._trash = null;
-        this._trashError = null;
-        readTrash(this._hass)
+      if (!this._trashRead) {
+        this._trashRead = true;
+        retry(this._hass, () => readTrash(this._hass))
           .then(
             (items) => {
               this._trash = items;
+              this._trashError = null;
             },
             (e) => {
               this._trashError = e;
@@ -4017,18 +6230,15 @@
       if (this._trashError) body.appendChild(this._el("div", { class: "help err", text: errorText(lang, this._trashError) }));
       else if (this._trash && !items.length) body.appendChild(this._el("div", { class: "help", text: t(lang, "trashEmpty") }));
       items.forEach((item) => {
-        let date = item.at;
-        try {
-          date = new Date(item.at).toLocaleString(lang);
-        } catch (e) {}
         body.appendChild(
           this._el("div", { class: "trash-row" }, [
             this._el("div", { class: "grow" }, [
               this._el("div", { class: "name", text: item.name }),
               this._el("div", {
                 class: "tpl-sub",
-                text: [t(lang, item.reason === "modified" ? "trashModified" : "trashDeleted"), date]
+                text: [t(lang, item.reason === "modified" ? "trashModified" : "trashDeleted"), this._date(lang, item.at)]
                   .concat(item.library && item.library !== this._path() ? tSub(lang, "trashLibrary", { name: item.library }) : [])
+                  .concat(item.dashboard && !isDashboard(item.dashboard, this._dashboard()) ? tSub(lang, "trashDashboard", { name: dashboardName(this._hass, item.dashboard) }) : [])
                   .join(" · ")
               })
             ]),
@@ -4049,57 +6259,60 @@
       return details;
     }
 
-    // Restaure dans la bibliothèque d'origine, qui n'est pas forcément celle de la
-    // carte ouverte (inconnue pour les éléments les plus anciens : celle de la carte).
+    // Restaure dans la bibliothèque d'origine, qui n'est pas forcément celle de la carte ouverte
+    // (inconnue pour les éléments les plus anciens : celle de la carte), ou dans le dashboard d'où
+    // un template 1.x a été supprimé. Celui de ce dashboard, du même nom, est remplacé, sauf s'il doit
+    // y rester (beside, voir _staying) : ce n'est pas lui qui avait été supprimé.
     _restoreFromTrash(item) {
       const lang = this._lang();
-      if (!normalizeTemplate(item.raw)) return;
       const hass = this._hass;
-      const path = item.library || this._path();
-      const own = path === this._path();
-      loadLibrary(hass, path).then((entry) => {
-        if (entry.error) {
-          this._notify(missingText(lang, entry), "err");
-          return;
-        }
-        const exists = own ? this._templateByName(item.name) : hasVar(entry.templates, item.name);
-        if (exists && !window.confirm(tSub(lang, "confirmRestore", { name: item.name }))) return;
-        const chain = saveShared(
-          hass,
-          path,
-          function (lib) {
-            lib[item.name] = clone(item.raw);
-          },
-          { always: true }
-        ).then(function () {
+      const name = item.name;
+      const place = retry(hass, () => trashHome(hass, item)).then((home) => {
+        return freshLibrary(hass, home || item.library || this._path()).then((entry) => {
+          const own = !home && entry.path === this._path();
+          return (own ? this._staying(entry.path, [name]) : Promise.resolve([])).then(function (here) {
+            return { home: home, entry: entry, own: own && !here.length, beside: here.length > 0 };
+          });
+        });
+      });
+      const restore = ({ home, entry, own, beside }) => {
+        const path = entry.path;
+        const local = own && hasVar(this._dashTemplates(path).local, name);
+        if ((local || hasVar(entry.templates, name)) && !window.confirm(tSub(lang, "confirmRestore", { name: name }))) return;
+        const templates = { [name]: item.raw };
+        const write = function (lib) {
+          lib[name] = clone(item.raw);
+        };
+        // la version remplacée rejoint l'opération que l'on annule : restaurer un par un les
+        // templates d'un gros import ne pousse pas les autres hors de la corbeille
+        const options = { always: true, batch: trashBatch(item), dashboard: path !== SHARED_DASHBOARD };
+        const elsewhere = home && !isDashboard(home, this._dashboard());
+        const written = own
+          ? this._putTemplates(path, templates, [], [], options)
+          : (home ? Promise.resolve() : this._confirmShadow(path, templates)).then(() => saveShared(hass, path, write, options));
+        const message = beside ? "restoredBeside" : elsewhere ? "restoredIn" : "restoredOne";
+        const chain = written.then(function () {
           // template déjà restauré : un échec ici laisse seulement l'élément dans la corbeille
           return removeFromTrash(hass, item.id).catch(function (e) {
             console.warn("[declutter-plus] trash item not removed", e);
           });
         });
-        this._run(chain, tSub(lang, "restoredOne", { name: item.name }))
+        this._run(chain, tSub(lang, message, { name: name, dashboard: dashboardName(hass, home) }))
           .then(() => {
-            this._trash = undefined;
-            if (own) {
+            if (own || (home && !elsewhere)) {
               this._manageEdit = null;
-              this._manageOpen = item.name;
+              this._manageOpen = name;
             }
             this._render();
           })
-          .catch(() => {
-            this._trash = undefined;
-          });
-      });
+          .catch(function () {});
+      };
+      this._check(place).then(restore, (e) => this._notify(tSub(lang, "templatesUnavailable", { message: errorMessage(e) }), "err"));
     }
 
     _clearTrash() {
       if (!window.confirm(t(this._lang(), "confirmTrashClear"))) return;
-      this._run(writeTrash(this._hass, []), null)
-        .then(() => {
-          this._trash = undefined;
-          this._render();
-        })
-        .catch(function () {});
+      this._run(writeTrash(this._hass, []), null).catch(function () {});
     }
 
     // --- Dupliquer, exporter, importer
@@ -4108,14 +6321,15 @@
       const lang = this._lang();
       const target = this._templateByName(name);
       if (!target) return;
-      const copy = uniqueName(name + "_copy", this._templates());
-      const raw = clone(target.found.raw);
-      this._run(
-        saveShared(this._hass, this._path(), function (lib) {
-          lib[copy] = raw;
-        }),
-        tSub(lang, "duplicated", { name: copy })
-      )
+      const known = Object.assign({}, maskedTemplates(this._path()), this._templates());
+      let copy = null;
+      const write = (originals) => {
+        return saveShared(this._hass, target.path, function (lib) {
+          copy = uniqueName(name + "_copy", Object.assign({}, originals, known, lib));
+          lib[copy] = clone(target.found.raw);
+        });
+      };
+      this._run(this._originalNames().then(write), () => tSub(lang, "duplicated", { name: copy }))
         .then(() => {
           this._manageEdit = null;
           this._manageOpen = copy;
@@ -4178,7 +6392,7 @@
       const valid = {};
       let skipped = 0;
       Object.keys(source || {}).forEach(function (name) {
-        if (NAME_RE.test(name) && normalizeTemplate(source[name])) valid[name] = source[name];
+        if (isStorableName(name) && normalizeTemplate(source[name])) valid[name] = source[name];
         else skipped++;
       });
       const names = Object.keys(valid);
@@ -4186,37 +6400,28 @@
         this._notify(t(lang, "importNone"), "err");
         return;
       }
-      const existing = this._templates();
-      const conflicts = names.filter(function (name) {
-        return existing[name] && JSON.stringify(existing[name].raw) !== JSON.stringify(valid[name]);
-      });
-      const overwrite =
-        !conflicts.length ||
-        window.confirm(tSub(lang, "importConflict", { count: conflicts.length, names: conflicts.slice(0, 10).join(", ") + (conflicts.length > 10 ? "…" : "") }));
-      const taken = Object.assign({}, existing);
-      // template déplié remplacé par l'import : son brouillon porte sur l'ancienne version
-      if (overwrite && this._manageEdit && conflicts.indexOf(this._manageEdit.name) !== -1) this._manageEdit = null;
-      const chain = saveShared(
-        this._hass,
-        this._path(),
-        function (lib) {
-          Object.assign(taken, lib);
-          names.forEach(function (name) {
-            let target = name;
-            if (!overwrite && conflicts.indexOf(name) !== -1) target = uniqueName(name + "_import", taken);
-            taken[target] = true;
-            lib[target] = clone(valid[name]);
-          });
-        },
-        { always: true }
-      );
+      const path = this._path();
       const message = tSub(lang, "importDone", { count: names.length }) + (skipped ? " " + tSub(lang, "importSkipped", { count: skipped }) : "");
-      this._run(chain, message)
-        .then(() => {
-          this._trash = undefined;
-          this._render();
-        })
-        .catch(function () {});
+      const put = (here) => {
+        const conflicts = names.filter((name) => this._replacedBy(path, name, here).some((raw) => !sameConfig(raw, valid[name])));
+        const overwrite =
+          !conflicts.length ||
+          window.confirm(tSub(lang, "importConflict", { count: conflicts.length, names: conflicts.slice(0, 10).join(", ") + (conflicts.length > 10 ? "…" : "") }));
+        // template déplié remplacé par l'import : son brouillon porte sur l'ancienne version
+        if (overwrite && this._manageEdit && conflicts.indexOf(this._manageEdit.name) !== -1) this._manageEdit = null;
+        this._run(this._putTemplates(path, valid, here, overwrite ? [] : conflicts, { always: true, batch: randomId() }), message).catch(function () {});
+      };
+      this._check(this._staying(path, names)).then(put, (e) => this._notify(errorText(lang, e), "err"));
+    }
+
+    // Versions que remplacerait un template de ce nom : celle de ce dashboard (1.x), et celle de la
+    // bibliothèque s'il n'y reste pas (here : voir _staying) ; à défaut, celle qui s'affiche ici.
+    _replacedBy(path, name, here) {
+      const { local, legacy } = this._dashTemplates(path);
+      const stored = here.indexOf(name) === -1 ? libraryEntry(path).templates : {};
+      const versions = (lists) => lists.filter((list) => hasVar(list, name)).map((list) => list[name]);
+      const written = versions([local, stored]);
+      return written.length ? written : versions([legacy, maskedTemplates(path)]);
     }
 
     // Brouillon de la popup de gestion : les changements (nom, description,
@@ -4225,24 +6430,18 @@
     _manageDraft(target) {
       const edit = this._manageEdit;
       const source = JSON.stringify(target.found.raw);
-      if (edit && edit.name === target.name && (edit.source === source || this._draftSignature(edit.ed) !== edit.original)) return edit;
-      const given = target.name === this._config.template ? this._config.variables : {};
-      const ed = draftFromTemplate(target.name, target.found, given);
+      const same = edit && (edit.name === target.name || edit.ed.name === target.name);
+      if (same && (edit.source === source || this._draftSignature(edit.ed) !== edit.original)) return edit;
+      const ed = this._draft(target);
       this._manageEdit = { name: target.name, source: source, ed: ed, original: this._draftSignature(ed) };
       return this._manageEdit;
     }
 
     _draftSignature(ed) {
-      return JSON.stringify([
-        ed.name,
-        ed.description || "",
-        ed.vars.map(function (v) {
-          return [v.name, v.path];
-        })
-      ]);
+      return JSON.stringify([ed.name, ed.description || "", draftLinks(ed)]);
     }
 
-    _renderTemplateDetail(lang, target, tpl) {
+    _renderTemplateDetail(lang, target, tpl, usage) {
       const box = this._el("div");
       const edit = this._manageDraft(target);
       const ed = edit.ed;
@@ -4272,7 +6471,7 @@
         box.appendChild(
           this._el("div", { class: "box" }, [
             this._el("div", { class: "help", text: t(lang, target.found.scope === SCOPE_LEGACY ? "legacyTemplateHelp" : "localTemplateHelp") }),
-            this._link(t(lang, "moveToSystem"), () => this._move(target.name, SCOPE_SHARED))
+            this._link(t(lang, "moveToSystem"), () => this._move(target.name))
           ])
         );
       }
@@ -4284,7 +6483,7 @@
 
       box.appendChild(actions);
       refresh();
-      box.appendChild(this._renderPlaces(lang, target.name));
+      box.appendChild(this._renderPlaces(lang, usage));
 
       if (target.name !== this._config.template) {
         box.appendChild(this._el("div", { class: "links" }, [this._link(t(lang, "useInCard"), () => this._select(target.name))]));
@@ -4292,24 +6491,29 @@
       return box;
     }
 
-    // Dashboards et vues où le template est utilisé (liens ouverts dans un nouvel onglet)
-    _renderPlaces(lang, name) {
+    // Dashboards et vues où le template est utilisé (liens ouverts dans un nouvel onglet), et
+    // autres templates qui le contiennent
+    _renderPlaces(lang, usage) {
       const box = this._el("div");
       box.appendChild(this._el("h4", { text: t(lang, "usedIn") }));
-      if (!this._usage) {
+      if (!usage) {
         box.appendChild(this._el("div", { class: "help", text: t(lang, this._usage === false ? "usageUnknown" : "usageLoading") }));
         return box;
       }
-      const places = (this._usage.byName[name] || { places: [] }).places;
+      const dashboard = (place) => dashboardName(this._hass, place.dashboard, place.dashboardTitle);
       const list = this._el("ul", { class: "places" });
-      places.forEach((place) => {
-        const dash = dashboardName(this._hass, place.dashboard, place.dashboardTitle);
-        const link = this._el("a", { href: place.url, target: "_blank", rel: "noopener", text: dash + " › " + place.view });
+      usage.places.forEach((place) => {
+        const label = dashboard(place) + (place.view === null ? "" : " › " + place.view);
+        const link = this._el("a", { href: place.url, target: "_blank", rel: "noopener", text: label });
         list.appendChild(this._el("li", null, [link, " · " + tSub(lang, "cardsInTemplate", { count: place.cards })]));
       });
-      if (places.length) box.appendChild(list);
+      usage.templates.forEach((outer) => {
+        const where = hasVar(outer, "dashboard") ? dashboard(outer) : outer.library && tSub(lang, "trashLibrary", { name: outer.library });
+        list.appendChild(this._el("li", { text: tSub(lang, "placeTemplate", { name: outer.name }) + (where ? " (" + where + ")" : "") }));
+      });
+      if (list.children.length) box.appendChild(list);
       if (this._usage.unread) box.appendChild(this._el("div", { class: "help err", text: tSub(lang, "usagePartial", { count: this._usage.unread }) }));
-      else if (!places.length) box.appendChild(this._el("div", { class: "help", text: t(lang, "usedNowhere") }));
+      else if (!list.children.length) box.appendChild(this._el("div", { class: "help", text: t(lang, "usedNowhere") }));
       return box;
     }
 
@@ -4318,49 +6522,87 @@
       const edit = this._manageEdit;
       if (!edit) return;
       const ed = edit.ed;
-      if (!NAME_RE.test(ed.name)) {
+      if (ed.name !== edit.name && !isValidName(ed.name)) {
         this._notify(t(lang, "invalidName"), "err");
         return;
       }
-      const renamed = ed.name !== edit.name;
-      if (renamed && this._templateByName(ed.name) && !window.confirm(tSub(lang, "confirmOverwrite", { name: ed.name }))) return;
-      const write = () => {
-        // liste des dashboards lue avant d'écrire : si elle est illisible, rien ne change
-        const chain = renamed
-          ? listDashboards(this._hass).then((dashboards) =>
-              this._writeDraft(ed).then(() =>
-                renameCardsEverywhere(this._hass, dashboards, edit.name, ed.name, this._path(), this._lovelaceObj(), this._heldConfigs())
-              )
-            )
-          : this._writeDraft(ed);
-        let result = null;
-        this._run(
-          chain.then(function (r) {
-            result = r;
-          }),
-          t(lang, "saved")
-        )
-          .then(() => {
-            if (renamed && this._config.template === edit.name) this._changed(Object.assign({}, this._config, { template: ed.name }));
-            this._manageEdit = null;
-            this._manageOpen = ed.name;
-            this._usage = null;
-            if (result) {
-              const failed = result.failed ? " " + tSub(lang, "renameFailed", { failed: result.failed, names: result.names.join(", ") }) : "";
-              this._notify(tSub(lang, "renamedCards", result) + failed, failed ? "err" : "ok");
-              return;
-            }
-            this._render();
-          })
-          .catch(function () {});
+      // template changé ailleurs entre-temps : le nom et la description peuvent être reportés sur
+      // la nouvelle version, pas les variables (réglages de la version ouverte)
+      const [, description, links] = JSON.parse(edit.original);
+      ed.redo = function (fresh) {
+        if (ed.description !== description) fresh.description = ed.description;
+        return sameConfig(links, draftLinks(ed));
       };
-      if (!renamed) {
-        write();
+      const saved = () => {
+        this._manageEdit = null;
+        this._manageOpen = ed.name;
+        this._render();
+      };
+      if (ed.name === edit.name) {
+        this._run(this._writeDraft(ed), t(lang, "saved")).then(saved, function () {});
         return;
       }
-      // renommer casse les autres cartes qui utilisent l'ancien nom : confirmer
-      describeUsage(this._hass, lang, edit.name).then((usage) => {
-        if (window.confirm(tSub(lang, "confirmRename", { old: edit.name, name: ed.name, usage: usage }))) write();
+      const which = this._which(this._path(), edit.name, ed.originScope);
+      const usage = countAllTemplateUsages(this._hass).catch(function () {
+        return null; // inconnues : dit dans la confirmation
+      });
+      this._check(Promise.all([usage, describeUsage(this._hass, lang, which)])).then(([found, text]) => {
+        const taken = found ? this._takenElsewhere(found, which, ed.name) : [];
+        if (taken.length) {
+          this._notify(tSub(lang, "renameTaken", { name: ed.name, dashboards: taken.join(", ") }), "err");
+          return;
+        }
+        if (!window.confirm(tSub(lang, "confirmRename", { old: edit.name, name: ed.name, usage: text }))) return;
+        this._run(this._rename(ed, edit.name), null).then(
+          (result) => {
+            saved();
+            const failed = result.failed ? " " + tSub(lang, "renameFailed", { failed: result.failed, names: result.names.join(", ") }) : "";
+            this._notify(tSub(lang, "renamedCards", result) + failed, failed ? "err" : "ok");
+          },
+          function () {}
+        );
+      });
+    }
+
+    // Dashboards, autres que celui-ci, dont les cartes à renommer afficheraient ensuite un autre
+    // template : le leur, qui porte déjà ce nom (1.x)
+    _takenElsewhere(usage, which, to) {
+      const home = templateHome(which) || which.dashboard;
+      const { places, templates } = usageOf(usage, Object.create(null), which);
+      const names = places.concat(templates).filter(function (place) {
+        return !isDashboard(place.dashboard, home) && hasOwnTemplate(usage, place.dashboard, to);
+      });
+      return Array.from(new Set(names.map((place) => dashboardName(this._hass, place.dashboard, place.dashboardTitle))));
+    }
+
+    // Renomme un template : écrit le brouillon, puis met à jour les cartes qui l'utilisent. Résout
+    // le bilan de renameCardsEverywhere.
+    _rename(ed, from) {
+      const hass = this._hass;
+      // liste des dashboards lue avant d'écrire : si elle est illisible, rien ne change
+      const list = retry(hass, () => listDashboards(hass));
+      const others = countAllTemplateUsages(hass).then((usage) => usage.libraries);
+      return Promise.all([list, others, this._settle(ed)]).then(([dashboards, libs]) => {
+        const rename = { path: ed.path, scope: ed.originScope, from: from, to: ed.name, dashboard: this._dashboard(), legacy: libraryEntry(ed.path).legacy, others: [] };
+        const isShown = function (dashboard) {
+          return rename.scope === SCOPE_SHARED ? rename.others.indexOf(dashboard) === -1 : isDashboard(rename.dashboard, dashboard);
+        };
+        return this._writeDraft(ed)
+          .catch((e) => {
+            // le template est peut-être renommé, mais pas ses cartes
+            throw isConnectionLost(e) ? readableError(t(this._lang(), "renameUnsure")) : e;
+          })
+          .then(() => {
+            rename.nested = ed.nested;
+            addMove((card, dashboard, inTemplate) => isShown(dashboard) && renameCard(card, renameOn(dashboard, rename), inTemplate));
+            return renameCardsEverywhere(hass, dashboards, rename);
+          })
+          .then((result) => (rename.nested ? renameInLibraries(hass, libs, rename, result) : result))
+          .then((result) => {
+            const config = renamedCopy(this._config, renameOn(rename.dashboard, rename));
+            if (!followRename(rename) && config !== this._config) this._changed(config);
+            return result;
+          });
       });
     }
 
@@ -4371,14 +6613,21 @@
       box.appendChild(this._el("div", { class: "help", text: t(lang, "templateVarsHelp") }));
       const chips = this._el("div", { class: "chips" });
       ed.vars.forEach((v) => {
+        const chip = this._el("span", { class: "chip" }, [v.name + " ", this._el("code", { text: v.path.join(".") })]);
+        chips.appendChild(chip);
+        // sans la variable, le réglage prend sa valeur : impossible si elle n'en a pas
+        const value = varValue(ed, v);
+        if (value === undefined) return;
         const remove = this._el("button", { type: "button", title: tSub(lang, "removeVar", { name: v.name }), text: "✕" });
         remove.addEventListener("click", () => {
+          setPath(ed.card, v.path, clone(value));
           ed.vars = ed.vars.filter(function (x) {
             return !samePath(x.path, v.path);
           });
+          forgetUnused(ed, [v.name]);
           this._renderManagePopup();
         });
-        chips.appendChild(this._el("span", { class: "chip" }, [v.name + " ", this._el("code", { text: v.path.join(".") }), remove]));
+        chip.appendChild(remove);
       });
       box.appendChild(chips);
 
@@ -4399,7 +6648,9 @@
         pick.addEventListener("change", () => {
           if (pick.value === "") return;
           const leaf = candidates[Number(pick.value)];
-          const taken = ed.vars.map((x) => x.name).concat(Object.keys(ed.extraDefaults));
+          // noms déjà pris : variables liées, citées dans un texte, ou ayant une valeur par défaut
+          const raw = draftToRaw(ed);
+          const taken = Array.from(collectVars(raw)).concat(Object.keys(raw.default || {}));
           ed.vars.push({ name: suggestVarName(leaf.path, taken), path: leaf.path, label: "" });
           this._renderManagePopup();
         });
@@ -4408,27 +6659,34 @@
       return this._fold("tpl-vars-" + target.name, lang, "templateVars", box);
     }
 
-    // À chaque ouverture (administrateur), sauf « Ne plus demander »
+    // À chaque ouverture (administrateur), sauf « Ne plus demander ». Les copies vont dans la
+    // bibliothèque principale, celle des nouvelles cartes, quelle que soit celle de cette carte.
     _checkDecluttering(hass) {
       if (!isAdmin(hass)) return;
-      Promise.all([readPrefs(hass), scanDeclutteringTemplates(hass), readDeclCopied(hass), loadLibrary(hass, this._path())])
-        .then(([prefs, scan, copied]) => {
-          if (prefs.skip_decluttering_import) return;
-          this._prefs = prefs;
-          // anciennes copies notées dans les préférences de l'utilisateur (≤ 2.0.2)
-          this._declCopied = Object.assign({}, prefs.decluttering_copied, copied);
-          this._decl = scan;
-          this._render();
+      readPrefs(hass)
+        .then((prefs) => {
+          // préférence lue d'abord : inutile de parcourir tous les dashboards pour rien
+          if (prefs.skip_decluttering_import) return null;
+          return Promise.all([scanDeclutteringTemplates(hass), readDeclCopied(hass), loadLibrary(hass, SHARED_DASHBOARD)]).then(([scan, copied]) => {
+            this._prefs = prefs;
+            // anciennes copies notées dans les préférences de l'utilisateur (≤ 2.0.2)
+            this._declCopied = Object.assign({}, prefs.decluttering_copied, copied);
+            this._decl = scan;
+            this._renderDeclutteringOffer(this._lang());
+          });
         })
         .catch(function (e) {
           console.warn("[declutter-plus] decluttering-card scan failed", e);
         });
     }
 
-    _renderDeclutteringOffer(root, lang) {
-      if (!this._decl || this._declHidden || !isAdmin(this._hass)) return;
-      const pending = pendingDecluttering(this._decl, this._entry().templates, this._declCopied);
-      const count = Object.keys(pending).length;
+    // Dessinée à part : elle arrive après la lecture de tous les dashboards
+    _renderDeclutteringOffer(lang) {
+      if (!this._offer) return;
+      this._offer.innerHTML = "";
+      if (!this._decl || this._session().opening.declHidden || !isAdmin(this._hass)) return;
+      const pending = pendingDecluttering(this._decl.templates, libraryEntry(SHARED_DASHBOARD).templates, this._declCopied);
+      const count = pending.length;
       if (!count) return;
       const never = this._el("input", { type: "checkbox", id: "decl-never" });
       const box = this._el("div", { class: "box offer" }, [
@@ -4440,57 +6698,70 @@
       copy.addEventListener("click", () => this._copyDecluttering(pending, never.checked));
       const later = this._el("button", { class: "action", type: "button", text: t(lang, "declLater") });
       later.addEventListener("click", () => {
-        this._declHidden = true;
-        if (never.checked) writePrefs(this._hass, Object.assign({}, this._prefs, { skip_decluttering_import: true })).catch(function () {});
-        this._render();
+        this._session().opening.declHidden = true;
+        this._renderDeclutteringOffer(lang);
+        if (never.checked) this._neverAsk();
       });
       box.appendChild(this._el("div", { class: "actions" }, [later, copy]));
-      root.appendChild(box);
+      this._offer.appendChild(box);
     }
 
-    _copyDecluttering(pending, never) {
-      const lang = this._lang();
-      const names = Object.keys(pending);
-      const chain = saveShared(this._hass, this._path(), function (lib) {
-        names.forEach(function (name) {
-          let target = name;
-          if (hasVar(lib, name) && JSON.stringify(lib[name]) !== JSON.stringify(pending[name])) {
-            target = uniqueName(name + DECLUTTERING_SUFFIX, lib);
-          }
-          lib[target] = clone(pending[name]);
-        });
-      }).then(() => {
-        // mémorise les copies pour tous les administrateurs : même modifiée
-        // ensuite, une copie n'est plus reproposée
-        const added = {};
-        names.forEach(function (name) {
-          added[name] = fingerprint(pending[name]);
-        });
-        this._declCopied = Object.assign({}, this._declCopied, added);
-        const writes = [addDeclCopied(this._hass, added).catch(function () {})];
-        if (never) {
-          this._prefs = Object.assign({}, this._prefs, { skip_decluttering_import: true });
-          writes.push(writePrefs(this._hass, this._prefs).catch(function () {}));
-        }
-        return Promise.all(writes);
+    // « Ne plus demander » : préférence de cet utilisateur
+    _neverAsk() {
+      this._prefs = Object.assign({}, this._prefs, { skip_decluttering_import: true });
+      return writePrefs(this._hass, this._prefs).catch((e) => {
+        this._notify(tSub(this._lang(), "neverFailed", { message: errorMessage(e) }), "err");
       });
-      this._declHidden = true;
-      this._run(chain, tSub(lang, "declCopied", { count: names.length })).catch(function () {});
     }
 
-    // Templates encore dans l'ancien dashboard : proposer une copie, jamais imposée
+    // Un nom déjà pris reçoit un suffixe. Pris aussi : des cartes affichent, sur leur dashboard, un
+    // autre original de ce nom, que la copie remplacerait.
+    _copyDecluttering(pending, never) {
+      const hass = this._hass;
+      const usage = countAllTemplateUsages(hass).catch(function () {
+        return null;
+      });
+      const copy = ([counted, originals]) =>
+        saveShared(hass, SHARED_DASHBOARD, function (lib) {
+          pendingDecluttering(pending, lib, {}).forEach(function ({ name, raw }) {
+            const taken = hasVar(lib, name) || (!!counted && shadowedOn(counted, SHARED_DASHBOARD, name, raw).length > 0);
+            lib[taken ? uniqueName(name + DECLUTTERING_SUFFIX, Object.assign({}, originals, lib)) : name] = clone(raw);
+          });
+        });
+      const chain = Promise.all([usage, this._originalNames()]).then(copy).then(() => {
+        this._session().opening.declHidden = true;
+        return this._noteDeclCopied(pending);
+      });
+      this._run(chain, tSub(this._lang(), "declCopied", { count: pending.length }))
+        .then(() => (never ? this._neverAsk() : null))
+        .catch(function () {});
+    }
+
+    // Mémorise ces originaux copiés [{ name, raw }] pour tous les administrateurs : même modifiée
+    // ensuite, une copie n'est plus reproposée
+    _noteDeclCopied(originals) {
+      this._declCopied = withCopies(this._declCopied, originals);
+      return retry(this._hass, () => addDeclCopied(this._hass, originals)).catch(function (e) {
+        console.warn("[declutter-plus] copies not noted", e);
+      });
+    }
+
+    // Templates encore dans l'ancien dashboard : proposer de les déplacer, jamais imposé. left :
+    // ils sont déjà copiés, mais le déplacement a été interrompu avant de les en retirer.
     _renderLegacy(box, lang) {
       const entry = this._entry();
-      if (!isAdmin(this._hass) || !entry.legacy) return;
-      const count = Object.keys(entry.templates).length;
+      const dash = !entry.legacy && this._usage ? this._usage.dashboards[entry.path] : null;
+      const left = dash ? Object.keys(ownTemplates(dash.config)).length : 0;
+      if (!isAdmin(this._hass) || !(entry.legacy || left)) return;
+      const count = left || Object.keys(entry.templates).length;
       box.appendChild(
         this._el("div", { class: "box" }, [
-          this._el("div", { class: "help", text: tSub(lang, "legacyFound", { count: count }) }),
-          this._el("div", { class: "help", text: t(lang, "legacyCopyHelp") }),
-          this._link(t(lang, "legacyCopy"), () => {
+          this._el("div", { class: "help", text: tSub(lang, left ? "legacyLeft" : "legacyFound", { count: count, path: entry.path }) }),
+          left ? null : this._el("div", { class: "help", text: t(lang, "legacyCopyHelp") }),
+          this._link(t(lang, left ? "legacyFinish" : "legacyCopy"), () => {
             this._run(copyLegacyToSystem(this._hass, entry.path), null)
               .then((result) => {
-                const key = { deleted: "legacyCopied", cleaned: "legacyCleaned", already: "legacyAlready", kept: "legacyNotDeleted" }[result.outcome];
+                const key = { deleted: "legacyCopied", cleaned: "legacyCleaned", already: "legacyAlready", gone: "legacyGone", kept: "legacyNotDeleted" }[result.outcome];
                 this._notify(tSub(lang, key, { count: result.count, path: entry.path }), result.outcome === "kept" ? "err" : "ok");
               })
               .catch(function () {});
@@ -4499,40 +6770,66 @@
       );
     }
 
-    // Stockage partagé vide mais sauvegarde disponible : proposer la restauration
-    _renderBackup(box, lang) {
+    // Noms des templates de la sauvegarde disparus du stockage : tous s'il est vide, sinon ceux
+    // que writeBackup a notés comme perdus. La sauvegarde est lue une fois par ouverture.
+    _lostNames() {
       const entry = this._entry();
-      if (!isAdmin(this._hass) || !entry.loaded || entry.error || entry.legacy || Object.keys(entry.templates).length) return;
+      if (!isAdmin(this._hass) || !entry.loaded || entry.error || entry.legacy) return [];
       if (this._backup === undefined) {
         this._backup = null;
-        readBackup(this._hass, entry.path).then((backup) => {
-          this._backup = backup;
-          if (backup) this._render();
-        });
-        return;
-      }
-      const backup = this._backup;
-      if (!backup) return;
-      const count = Object.keys(backup.templates).length;
-      let date = backup.saved_at;
-      try {
-        date = new Date(backup.saved_at).toLocaleString(lang);
-      } catch (e) {}
-      box.appendChild(this._el("div", { class: "notice err", text: tSub(lang, "backupFound", { count: count, date: date }) }));
-      box.appendChild(
-        this._link(t(lang, "backupRestore"), () => {
-          const chain = saveShared(this._hass, entry.path, function (lib) {
-            Object.keys(backup.templates).forEach(function (name) {
-              lib[name] = clone(backup.templates[name]);
-            });
+        loadLibrary(this._hass, entry.path)
+          .then(() => backupWrites[entry.path])
+          .then(() => readBackup(this._hass, entry.path))
+          .then((backup) => {
+            this._backup = backup;
+            if (this._lostNames().length) this._render();
+          })
+          .catch(function (e) {
+            console.warn("[declutter-plus] backup not read", e);
           });
-          this._run(chain, tSub(lang, "restored", { count: count }))
-            .then(() => {
-              this._backup = undefined;
-            })
-            .catch(function () {});
-        })
-      );
+      }
+      const backup = this._backup || { templates: {}, lost: [] };
+      const names = Object.keys(entry.templates).length ? backup.lost : Object.keys(backup.templates);
+      return names.filter(function (name) {
+        return hasVar(backup.templates, name) && !hasVar(entry.templates, name);
+      });
+    }
+
+    // Proposer de les restaurer
+    _renderBackup(box, lang) {
+      const names = this._lostNames();
+      if (!names.length) return;
+      const entry = this._entry();
+      const backup = this._backup;
+      const empty = !Object.keys(entry.templates).length;
+      const details = { count: names.length, names: names.join(", "), date: this._date(lang, backup.saved_at) };
+      const then = (chain, message) => {
+        this._run(chain, message)
+          .then(() => {
+            this._backup = undefined;
+            this._render();
+          })
+          .catch(function () {});
+      };
+      box.appendChild(this._el("div", { class: "notice err", text: tSub(lang, empty ? "backupFound" : "backupLost", details) }));
+      const restore = this._link(t(lang, "backupRestore"), () => {
+        // comme avant leur disparition : ils étaient affichés partout, rien à demander (_confirmShadow)
+        const chain = saveShared(this._hass, entry.path, function (lib) {
+          names.forEach(function (name) {
+            if (!hasVar(lib, name)) lib[name] = clone(backup.templates[name]);
+          });
+        });
+        then(chain, tSub(lang, "restored", details));
+      });
+      const discard = this._link(t(lang, "backupDiscard"), () => {
+        if (window.confirm(tSub(lang, "confirmBackupDiscard", details))) then(setBackup(this._hass, entry.path, clone(entry.templates), []), null);
+      });
+      box.appendChild(this._el("div", { class: "links" }, [restore, discard]));
+    }
+
+    _date(lang, iso) {
+      const date = new Date(iso);
+      return isNaN(date) ? String(iso) : date.toLocaleString(lang);
     }
 
     _renderGallery(lang) {
@@ -4558,17 +6855,10 @@
             const d = (templates[n].raw && templates[n].raw.description) || "";
             return !q || n.toLowerCase().indexOf(q) !== -1 || String(d).toLowerCase().indexOf(q) !== -1;
           })
-          .forEach((name, idx) => {
+          .forEach((name) => {
             const found = templates[name];
-            const tpl = normalizeTemplate(found.raw);
             const tile = this._el("div", { class: "tile" + (name === this._config.template ? " sel" : "") });
-            const thumb = this._el("div", { class: "thumb" });
-            if (tpl && tpl.kind === "card" && helpers && idx < PREVIEW_LIMIT) {
-              thumb.appendChild(this._thumbnail(name, tpl));
-            } else {
-              thumb.appendChild(this._el("div", { class: "none", text: tSub(lang, "noPreview", { kind: tpl ? tpl.kind : "?" }) }));
-            }
-            tile.appendChild(thumb);
+            tile.appendChild(this._el("div", { class: "thumb" }, [this._thumb(lang, name, normalizeTemplate(found.raw))]));
             tile.appendChild(this._el("div", { class: "meta" }, [this._el("div", { class: "name" }, [name, this._badge(lang, found.scope)])]));
             tile.addEventListener("click", () => this._select(name));
             grid.appendChild(tile);
@@ -4582,16 +6872,25 @@
       return box;
     }
 
+    // Miniature d'un template, ou une mention s'il ne peut pas en avoir
+    _thumb(lang, name, tpl) {
+      if (tpl && tpl.kind === "card" && helpers) {
+        try {
+          return this._thumbnail(name, tpl);
+        } catch (e) {} // trop de contenu (renderTemplate)
+      }
+      return this._el("div", { class: "none", text: tSub(lang, "noPreview", { kind: tpl ? tpl.kind : "?" }) });
+    }
+
     // Miniature d'un template : réutilisée tant que le template ne change pas, et
     // créée seulement quand elle devient visible (puis rafraîchie avec hass).
     _thumbnail(name, tpl) {
-      const config = renderTemplate(tpl, {}).config;
+      const config = asGrid(renderTemplate(tpl, {}).config);
       const key = name + ":" + JSON.stringify(config);
       let scale = this._thumbs.get(key);
       if (!scale) {
         scale = this._el("div", { class: "scale" });
         this._thumbs.set(key, scale);
-        this._trimThumbs();
         const build = () => {
           if (scale._built) return;
           scale._built = true;
@@ -4624,14 +6923,17 @@
       if (this._previews.indexOf(card) === -1) this._previews.push(card);
     }
 
-    // Cache borné : les plus anciennes miniatures sont oubliées
+    // Cache borné : les plus anciennes miniatures qui ne sont plus affichées sont oubliées. À
+    // appeler une fois l'écran dessiné : avant, celles qu'il montre ne sont pas encore affichées.
     _trimThumbs() {
-      while (this._thumbs.size > THUMB_CACHE_MAX) {
-        const oldest = this._thumbs.keys().next().value;
-        const scale = this._thumbs.get(oldest);
-        if (scale && scale._observer) scale._observer.disconnect();
-        this._thumbs.delete(oldest);
-      }
+      Array.from(this._thumbs.keys()).some((key) => {
+        if (this._thumbs.size <= THUMB_CACHE_MAX) return true;
+        const scale = this._thumbs.get(key);
+        if (scale.isConnected) return false;
+        if (scale._observer) scale._observer.disconnect();
+        this._thumbs.delete(key);
+        return false;
+      });
     }
 
     _select(name) {
@@ -4641,7 +6943,7 @@
       const tpl = found && normalizeTemplate(found.raw);
       if (tpl && this._config.variables) {
         // garde les variables encore utilisées par le nouveau template
-        const used = collectVars(tpl.config);
+        const used = collectVars([tpl.config, tpl.grid_options, tpl.defaults]);
         Object.keys(tpl.defaults).forEach(function (k) {
           used.add(k);
         });
@@ -4655,11 +6957,7 @@
       }
       this._message = null;
       this._view = null;
-      if (this._manage) {
-        this._manage.dialog.remove();
-        this._manage = null;
-        this._manageOpen = null;
-      }
+      this._closeManage();
       this._changed(next);
       this._render();
     }
@@ -4706,8 +7004,12 @@
       form.addEventListener("value-changed", (ev) => {
         ev.stopPropagation();
         const value = Object.assign({}, ev.detail.value);
+        const before = listToObject(this._config.variables);
         Object.keys(value).forEach(function (k) {
-          if (value[k] === "" || value[k] === undefined || value[k] === null) delete value[k];
+          // champ vidé : la variable reprend sa valeur par défaut ; déjà vide dans la carte (texte
+          // masqué exprès), elle le reste
+          const empty = value[k] === "" || value[k] === undefined || value[k] === null;
+          if (empty && !(hasVar(before, k) && before[k] === value[k])) delete value[k];
         });
         const next = Object.assign({}, this._config);
         if (Object.keys(value).length) next.variables = value;
@@ -4735,20 +7037,39 @@
 
     // --- Écriture des templates
 
+    // successText : texte, ou fonction qui le donne une fois l'écriture faite. Résout le résultat
+    // de promise.
     _run(promise, successText) {
       const lang = this._lang();
       this._setBusy(true);
-      return Promise.resolve(promise).then(
-        () => {
-          this._setBusy(false);
-          this._notify(successText, "ok");
-        },
-        (err) => {
-          this._setBusy(false);
-          this._notify(errorText(lang, err), "err");
-          throw err;
-        }
+      const done = () => {
+        this._setBusy(false);
+        // la corbeille et les utilisations ont pu changer, même après un échec
+        this._trashRead = false;
+        this._usage = null;
+      };
+      return trackWrite(
+        Promise.resolve(promise).then(
+          (result) => {
+            done();
+            this._notify(typeof successText === "function" ? successText() : successText, "ok");
+            return result;
+          },
+          (err) => {
+            done();
+            this._notify(errorText(lang, err), "err");
+            throw err;
+          }
+        )
       );
+    }
+
+    // Vérifications avant une question (promise) : pas de double clic non plus
+    _check(promise) {
+      this._setBusy(true);
+      const done = () => this._setBusy(false);
+      promise.then(done, done);
+      return promise;
     }
 
     // Écriture en cours : panneau et popup de gestion inactifs (pas de double clic)
@@ -4759,82 +7080,328 @@
       if (this._manage) this._manage.dialog.toggleAttribute("inert", busy);
     }
 
-    // Écrit le brouillon dans le stockage système, en retirant l'ancienne version
-    // si le nom a changé ou si elle était dans l'ancien stockage local.
-    // Un template decluttering-card n'est jamais retiré de son dashboard.
-    _writeDraft(ed) {
-      const raw = draftToRaw(ed);
-      const newName = ed.name;
-      const origin = ed.originScope;
-      const orig = ed.originalName;
+    // Écrit dans le stockage système (path, mutate, options : voir saveShared), puis retire de ce
+    // dashboard les templates 1.x de retire { nom : nom dans la corbeille } : prioritaires, ils
+    // masqueraient ceux qui viennent d'être écrits.
+    _store(path, mutate, options, retire) {
+      const hass = this._hass;
       const lovelace = this._lovelaceObj();
-      const extra = this._heldConfigs();
-      const leavesLocal = orig && origin === SCOPE_LOCAL;
-      if (leavesLocal && !lovelace) return Promise.reject(new Error("dashboard unavailable"));
-      const path = this._path();
-      const renamed = origin === SCOPE_SHARED && orig && orig !== newName;
-      // version de l'ancien stockage local : dans la corbeille avant d'être retirée
-      const before = leavesLocal ? localTemplates(this._dashConfig()).local[orig] : undefined;
-      const trash = before !== undefined && JSON.stringify(before) !== JSON.stringify(raw) ? [trashItem(path, newName, before, "modified")] : [];
-      let chain = saveShared(
-        this._hass,
-        path,
-        function (lib) {
-          if (renamed) {
-            delete lib[orig];
-            // cartes Declutter Plus imbriquées dans d'autres templates
-            Object.keys(lib).forEach(function (k) {
-              renameTemplateRefs(lib[k], orig, newName, path);
+      const local = this._dashTemplates(path).local;
+      const names = Object.keys(retire).filter(function (name) {
+        return hasVar(local, name);
+      });
+      if (!names.length) return saveShared(hass, path, mutate, options);
+      if (!isLovelace(lovelace)) return Promise.reject(new Error("dashboard unavailable"));
+      return retry(hass, () => readDashboard(hass, lovelace.urlPath))
+        .then(function (config) {
+          // un autre onglet a pu les changer : ce sont ces versions que l'on retire
+          const now = config ? ownTemplates(config) : local;
+          options.trash = names
+            .filter(function (name) {
+              return hasVar(now, name);
+            })
+            .map(function (name) {
+              return trashItem(path, retire[name], now[name], "modified");
             });
-          }
-          lib[newName] = raw;
-        },
-        { noTrash: renamed ? [orig] : [], trash: trash }
-      );
-      if (leavesLocal) {
-        chain = chain.then(function () {
-          return saveLocal(lovelace, extra, function (local) {
-            delete local[orig];
+          return saveShared(hass, path, mutate, options);
+        })
+        .then(() => retry(hass, () => removeLocal(hass, lovelace, names, path)))
+        .then(() => followMove(lovelace.urlPath, names, path));
+    }
+
+    // Templates propres à ce dashboard, pour une bibliothèque (voir localTemplates)
+    _dashTemplates(path) {
+      return localTemplates(this._dash(), libraryEntry(path));
+    }
+
+    // Template vu de ce dashboard (voir templateHome)
+    _which(path, name, scope) {
+      return { entry: libraryEntry(path), name: name, scope: scope, dashboard: this._dashboard() };
+    }
+
+    // Bibliothèque encore stockée dans un autre dashboard que celui-ci (1.x, option `library`)
+    _isOtherStorage(path) {
+      return isOldLibrary(path) && !isDashboard(path, this._dashboard());
+    }
+
+    // Écrit le brouillon dans le stockage système, en retirant l'ancienne version si le nom a
+    // changé ou si elle était dans l'ancien stockage local. Un template decluttering-card n'est
+    // jamais retiré de son dashboard. Tout est vérifié sur les templates relus juste avant :
+    // - template changé ailleurs entre-temps : les deux modifications sont réunies (rebaseDraft),
+    //   ou la question est posée ;
+    // - nom déjà pris : question avant de remplacer un autre template, erreur pour un nouveau.
+    _writeDraft(ed) {
+      return this._settle(ed).then(() => this._writeSettled(ed));
+    }
+
+    _writeSettled(ed) {
+      const lang = this._lang();
+      const path = ed.path;
+      const orig = ed.originalName;
+      const dash = this._dashTemplates(path);
+      const masked = maskedTemplates(path);
+      const tries = (ed.tries = ed.tries || newTries());
+      const options = { always: !!ed.always, ids: tries.ids };
+      // question à poser avant d'écrire ; refusée, elle devient l'erreur affichée
+      const question = function (key, name, current) {
+        return Object.assign(readableError(t(lang, "notSaved")), { question: key, name: name, current: current });
+      };
+      const mutate = function (lib, written) {
+        const seen = function (name) {
+          return versionSeen(tries, name, ownValue(lib, name));
+        };
+        // template 1.x ou decluttering-card déplacé ici depuis qu'on l'a ouvert : c'est celui-là (elsewhere :
+        // on le déplace dans une autre bibliothèque, où le même nom est celui d'un autre)
+        const shared = !!orig && (ed.originScope === SCOPE_SHARED || (!ed.elsewhere && !hasVar(dash.local, orig) && seen(orig) !== undefined));
+        if (ed.autoName) {
+          const taken = Object.assign({}, ed.originals, masked, dash.legacy, dash.local);
+          Object.keys(lib).forEach(function (name) {
+            if (seen(name) !== undefined) taken[name] = true;
           });
+          ed.name = uniqueName(plainName(ed.autoName), taken);
+        }
+        const name = ed.name;
+        if (name !== orig && hasVar(masked, name)) throw new Error(tSub(lang, "nameTaken", { name: name }));
+        let raw;
+        if (shared) {
+          const stored = ownValue(lib, orig);
+          const unchanged = sameConfig(stored, ed.source);
+          const current = unchanged ? stored : seen(orig);
+          const first = written && name === orig && !unchanged && current === stored ? ownValue(tries.versions, orig) : null;
+          if (first) {
+            // écrit au premier essai, puis changé ailleurs : ne pas refaire la même modification
+            const same = rebaseDraft(ed, first.before);
+            if (same && first.sent.indexOf(JSON.stringify(same)) !== -1) return;
+          }
+          raw = first ? null : rebaseDraft(ed, current);
+          if (!raw) throw question("confirmConflict", orig, current);
+        } else {
+          raw = draftToRaw(ed);
+        }
+
+        const others = shared && name === orig ? [] : [seen(name)];
+        if (name !== orig) others.push(ownValue(dash.local, name), ownValue(dash.legacy, name));
+        const other = others.find(function (x) {
+          const accepted = (ed.replaces || []).some(function (r) {
+            return sameConfig(r, x);
+          });
+          return x !== undefined && !accepted && !sameConfig(x, raw);
         });
-      }
-      return chain.then(function () {
-        ed.originalName = newName;
-        ed.originScope = SCOPE_SHARED;
+        if (other !== undefined) throw orig ? question("confirmOverwrite", name, other) : new Error(tSub(lang, "nameTaken", { name: name }));
+
+        const names = shared && name !== orig ? [orig, name] : [name];
+        const before = names.map(seen);
+        if (names.length > 1) {
+          // modifié en même temps : la version précédente va dans la corbeille, sous le nouveau nom
+          options.renamed = hasVar(lib, orig) ? [trashItem(path, name, lib[orig], "modified")] : [];
+          delete lib[orig];
+        }
+        if (orig && name !== orig) {
+          // les templates qui contiennent celui-ci suivent, si l'ancien nom n'est plus celui d'un
+          // template (original decluttering-card, ou autre template du stockage système)
+          ed.nested = shared || (ed.originScope === SCOPE_LOCAL && !hasVar(lib, orig));
+          const followers = Object.keys(lib).filter(function (k) {
+            return ed.nested && renameTemplateRefs(lib[k], { path: path, from: orig, to: name }) && k !== name; // celui que l'on remplace
+          });
+          options.noTrash = [orig].concat(followers);
+        }
+        lib[name] = raw;
+        names.forEach(function (n, i) {
+          const sent = hasVar(tries.versions, n) ? tries.versions[n].sent : [];
+          tries.versions[n] = { before: before[i], sent: sent.concat([JSON.stringify(lib[n])]) };
+        });
+      };
+      const retire = ed.name ? { [ed.name]: ed.name } : {};
+      if (ed.originScope === SCOPE_LOCAL) retire[orig] = ed.name;
+      return this._store(path, mutate, options, retire).then(
+        () => {
+          // original decluttering-card copié : ne plus le proposer
+          if (ed.originScope === SCOPE_LEGACY && path === SHARED_DASHBOARD && hasVar(dash.legacy, orig)) this._noteDeclCopied([{ name: orig, raw: dash.legacy[orig] }]);
+          ed.originalName = ed.name;
+          ed.originScope = SCOPE_SHARED;
+        },
+        (err) => {
+          if (!err || !err.question) throw err;
+          const replaced = err.question === "confirmOverwrite" && err.current !== ownValue(dash.legacy, err.name);
+          const text = tSub(lang, err.question, { name: err.name }) + (replaced ? "\n\n" + t(lang, "goesToTrash") : "");
+          if (!window.confirm(text)) throw err;
+          if (err.question === "confirmConflict") Object.assign(ed, { source: err.current, redo: null });
+          else ed.replaces = (ed.replaces || []).concat([err.current]);
+          ed.always = true; // version remplacée gardée, même si une autre l'a été il y a peu
+          return this._writeDraft(ed);
+        }
+      );
+    }
+
+    // Avant la première écriture. Template 1.x de ce dashboard : il va dans le stockage système ou
+    // reste ici (_homeOf). Nouveau nom : voir _confirmShadow ; automatique, il évite ceux des
+    // originaux decluttering-card de tous les dashboards.
+    _settle(ed) {
+      const local = ed.originScope === SCOPE_LOCAL && !ed.settled;
+      return (local ? this._homeOf(ed.originalName, ed.path) : Promise.resolve(null))
+        .then((home) => {
+          ed.settled = true;
+          if (home) Object.assign(ed, { path: home.path, originScope: SCOPE_SHARED });
+          if (ed.autoName) return this._originalNames().then((names) => (ed.originals = names));
+          const refused = ed.name !== ed.originalName && hasVar(maskedTemplates(ed.path), ed.name); // voir _writeSettled
+          return refused || ed.confirmed === ed.name ? null : this._confirmShadow(ed.path, { [ed.name]: draftToRaw(ed) });
+        })
+        .then(function () {
+          ed.confirmed = ed.name;
+        });
+    }
+
+    // Noms des templates decluttering-card de tous les dashboards : { nom : true }. Ils sont relus si
+    // l'inventaire de l'ouverture n'a pas été fait (« Ne plus demander », éditeur détaché) ou est
+    // incomplet.
+    _originalNames() {
+      const scan = this._decl && !this._decl.unread ? Promise.resolve(this._decl) : null;
+      const read = scan
+        ? scan.then((found) => found.templates.map((item) => item.name))
+        : countAllTemplateUsages(this._hass).then(
+            (usage) => Object.values(usage.dashboards).flatMap((dash) => Object.keys(listToObject(dash.config[LEGACY_KEY]))),
+            () => []
+          );
+      return read.then((names) => Object.fromEntries(names.map((name) => [name, true])));
+    }
+
+    // Templates { nom : contenu } à créer dans cette bibliothèque. Des cartes affichent peut-être un
+    // autre template de ce nom, dont celui-ci prendrait la place (shadowedOn) : demande alors
+    // confirmation ; refusée, la promesse est rejetée.
+    _confirmShadow(path, templates) {
+      const lang = this._lang();
+      const created = Object.keys(templates).filter((name) => !hasVar(libraryEntry(path).templates, name));
+      if (!created.length) return Promise.resolve();
+      return this._originalNames().then((originals) => {
+        const names = created.filter((name) => isOldLibrary(path) || hasVar(originals, name));
+        if (!names.length) return null;
+        return countAllTemplateUsages(this._hass).then(
+          (usage) => {
+            const dashboards = new Set();
+            const changed = names.filter((name) => {
+              const others = shadowedOn(usage, path, name, templates[name], this._dashboard());
+              others.forEach((dash) => dashboards.add(dashboardName(this._hass, dash.urlPath, dash.title)));
+              return others.length > 0;
+            });
+            if (!changed.length) return;
+            const text = tSub(lang, "confirmShadow", { names: changed.join(", "), dashboards: Array.from(dashboards).join(", ") });
+            if (!window.confirm(text)) throw readableError(t(lang, "notSaved"));
+          },
+          function () {} // dashboards illisibles : rien à comparer
+        );
       });
     }
 
-    // Configs du dashboard tenues par l'éditeur et la boîte d'édition : HA les
-    // enregistre telles quelles à la fermeture.
-    _heldConfigs() {
-      const dialog = activeEditDialog();
-      const params = dialog && dialog._params;
-      return [this.lovelace].concat((params && params.lovelaceConfig) || []);
+    // Template 1.x de ce dashboard, qui irait dans la bibliothèque library. Il doit rester ici si
+    // des cartes ou des templates l'utilisent avec « library: <ce dashboard> » (ils ne le
+    // trouveraient plus), ou si cette bibliothèque est un autre dashboard (il pourrait y prendre la
+    // place d'un autre). Résout alors { path, sure }, sinon null. Dans le doute (sure = false : un
+    // dashboard illisible l'utilise peut-être), il reste aussi.
+    _homeOf(name, library) {
+      const hass = this._hass;
+      const path = this._dashboard();
+      if (!path) return Promise.resolve(null);
+      const id = templateId(path, name);
+      const home = function (sure) {
+        return freshLibrary(hass, path).then(function (entry) {
+          return entry.legacy && hasVar(entry.templates, name) ? { path: path, sure: sure } : null;
+        });
+      };
+      if (this._isOtherStorage(library)) return home(true);
+      return countAllTemplateUsages(hass).then(
+        (usage) => {
+          if (usage.byId[id] || nestedUses(this._entry(), usage.libraries)[id]) return home(true);
+          return usage.unread ? home(false) : null;
+        },
+        function (e) {
+          if (isConnectionLost(e)) throw e;
+          return home(false);
+        }
+      );
     }
 
-    _exists(name, scope) {
-      if (scope === SCOPE_SHARED) return hasVar(this._entry().templates, name);
-      const loc = localTemplates(this._dashConfig());
-      return hasVar(loc.local, name) || hasVar(loc.legacy, name);
+    // Parmi ces noms, ceux des templates 1.x de ce dashboard qui doivent y rester (_homeOf)
+    _staying(path, names) {
+      const local = this._dashTemplates(path).local;
+      const own = names.filter(function (name) {
+        return hasVar(local, name);
+      });
+      return Promise.all(own.map((name) => this._homeOf(name, path))).then(function (homes) {
+        return own.filter(function (_, i) {
+          return !!homes[i];
+        });
+      });
     }
 
-    _move(name, scope) {
+    // Écrit des templates entiers, { nom : contenu } (import, restauration). renamed : ceux qui ne
+    // gardent pas leur nom, déjà pris. Les autres vont dans ce dashboard s'ils y remplacent un
+    // template 1.x qui doit y rester (here : voir _staying), sinon dans le stockage système.
+    _putTemplates(path, templates, here, renamed, options) {
       const lang = this._lang();
-      this._manageEdit = null;
+      const keeps = function (name) {
+        return renamed.indexOf(name) === -1;
+      };
+      const own = here.filter(keeps);
+      const others = Object.keys(templates).filter(function (name) {
+        return own.indexOf(name) === -1;
+      });
+      const created = {};
+      const retire = {};
+      others.filter(keeps).forEach(function (name) {
+        created[name] = templates[name];
+        retire[name] = name;
+      });
+      const existing = Object.assign({}, maskedTemplates(path), this._templates());
+      const targets = Object.create(null);
+      const write = function (names, originals) {
+        return function (lib) {
+          const taken = Object.assign({}, originals, existing, lib);
+          names.forEach(function (name) {
+            targets[name] = keeps(name) ? name : uniqueName(name + "_import", taken);
+            taken[targets[name]] = true;
+          });
+          names.forEach(function (name) {
+            const raw = clone(templates[name]);
+            // ceux qui en contiennent un autre suivent son nouveau nom
+            walkConfig(raw, function (node) {
+              if (isTemplateCard(node) && (node.library || SHARED_DASHBOARD) === path) node.template = targets[node.template] || node.template;
+            });
+            lib[targets[name]] = raw;
+          });
+        };
+      };
+      const toDashboard = () => {
+        return saveShared(this._hass, this._dashboard(), write(own), Object.assign({}, options)).catch(function (e) {
+          if (!others.length) throw e;
+          throw readableError(tSub(lang, "importPartly", { count: others.length, names: own.join(", "), message: errorMessage(e) }));
+        });
+      };
+      return this._confirmShadow(path, created)
+        .then(() => (renamed.length ? this._originalNames() : null))
+        .then((originals) => (others.length ? this._store(path, write(others, originals), Object.assign({}, options), retire) : null))
+        .then(() => (own.length ? toDashboard() : null));
+    }
+
+    // Brouillon d'un template (voir _templateByName) ; ses variables sans défaut prennent la
+    // valeur de cette carte
+    _draft(current) {
+      return draftFromTemplate(current.name, current.found, current.given, current.path);
+    }
+
+    // « Déplacer vers le stockage système »
+    _move(name) {
+      const lang = this._lang();
       const current = this._templateByName(name);
       if (!current) return;
-      const given = name === this._config.template ? this._config.variables : {};
-      const ed = draftFromTemplate(current.name, current.found, given);
-      if (this._exists(ed.name, scope) && !window.confirm(tSub(lang, "confirmOverwrite", { name: ed.name }))) {
-        this._render();
-        return;
-      }
-      ed.scope = scope;
-      this._run(this._writeDraft(ed), t(lang, "saved")).catch(function () {});
-    }
-
-    _defaultScope() {
-      return SCOPE_SHARED;
+      this._manageEdit = null;
+      const ed = this._draft(current);
+      if (this._isOtherStorage(ed.path)) Object.assign(ed, { path: SHARED_DASHBOARD, elsewhere: true });
+      const stays = current.found.scope === SCOPE_LOCAL ? this._homeOf(name, ed.path) : Promise.resolve(null);
+      const moved = stays.then((home) => {
+        if (home) throw readableError(tSub(lang, home.sure ? "notMoved" : "notMovedUnread", { path: home.path }));
+        return this._writeDraft(ed);
+      });
+      this._run(moved, t(lang, "saved")).catch(function () {});
     }
 
     // --- Actions de l'aperçu (boutons à droite)
@@ -4843,8 +7410,14 @@
       const lang = this._lang();
       const index = payload && typeof payload.index === "number" ? payload.index : 0;
       if (this._busy) return; // écriture en cours : ignorer le double clic
+      if (this._currentView() === VIEW_PICK && action !== "copy") return; // boutons masqués (_syncTools)
       if (!isAdmin(this._hass) && action !== "copy") {
         this._notify(t(lang, "adminOnly"), "err");
+        return;
+      }
+      const list = ["edit", "delete", "duplicate", "cut", "pasteAfter", "move"].indexOf(action) === -1 ? null : this._listVariable();
+      if (list) {
+        this._notify(tSub(lang, "cardIsVariable", { name: list }), "err");
         return;
       }
       if (action === "add") this._addCard();
@@ -4855,179 +7428,184 @@
       else if (action === "copy") this._copyCard(index);
       else if (action === "cut") this._cutCard(index);
       else if (action === "pasteAfter") this._pasteCard(index);
-      else if (action === "resize") this._resizeCard(index, payload.gridOptions);
       else if (action === "move") this._moveCard(index, payload.to);
       else if (action === "importSection") this._chooseSection();
+    }
+
+    // Variable qui donne toutes les cartes du template (cards: "[[liste]]") ; null sinon
+    _listVariable() {
+      const target = this._target();
+      const card = target && target.draft().card;
+      const list = isObject(card) && isStack({ type: card.type, cards: [] }) ? card.cards : null;
+      const found = typeof list === "string" && list.match(EXACT_VAR_RE);
+      return found ? found[1] : null;
     }
 
     _dialogFailed(result) {
       if (result && result.ok) return;
       const message = tSub(this._lang(), "dialogUnavailable", { reason: (result && result.reason) || "?" });
       console.warn("[declutter-plus] " + message);
-      showToast(message);
+      if (this.isConnected) showToast(message); // sur mobile, le panneau peut être hors écran
       this._notify(message, "err");
     }
 
-    _addCard() {
-      const lang = this._lang();
-      const ownConfig = Object.assign({ type: "custom:" + CARD_TAG }, this._config);
-      const editor = this;
-      const current = this._current();
-      if (current && normalizeTemplate(current.found.raw).kind === "card") {
-        // ajoute la carte à la fin du template affiché ; brouillon neuf à chaque essai,
-        // sinon un enregistrement raté puis réessayé l'ajouterait deux fois
-        const base = draftFromTemplate(current.name, current.found, this._config.variables);
-        openNativeCardDialog({
-          hass: this._hass,
-          mode: "add",
-          ownConfig: ownConfig,
-          onSave: function (card) {
-            const ed = clone(base);
-            insertDraftCard(ed, draftCards(ed).length, card);
-            return editor._writeDraft(ed).then(function () {
-              return Object.assign({}, ownConfig);
-            }, function (err) {
-              throw new Error(errorText(lang, err));
-            });
-          }
-        }).then(this._dialogFailed.bind(this));
-        return;
-      }
-      const pending = previewBus.pendingDraft;
-      if (pending && pending.name === this._config.template) {
-        openNativeCardDialog({
-          hass: this._hass,
-          mode: "add",
-          ownConfig: ownConfig,
-          onSave: function (card) {
-            return editor._createFromDraft(pending, [card]).then(function () {
-              const next = Object.assign({}, ownConfig, { template: pending.name });
-              delete next.paste;
-              return next;
-            }, function (err) {
-              throw new Error(errorText(lang, err));
-            });
-          }
-        }).then(this._dialogFailed.bind(this));
-        return;
-      }
-      let name = null;
-      openNativeCardDialog({
-        hass: this._hass,
-        mode: "add",
-        ownConfig: ownConfig,
-        onSave: function (card) {
-          name = name || uniqueName(card.type, editor._templates());
-          const ed = draftFromCard(card, name, editor._defaultScope());
-          return editor._writeDraft(ed).then(function () {
-            const next = Object.assign({}, ownConfig, { template: ed.name });
-            delete next.paste;
-            const values = draftValues(ed);
-            if (Object.keys(values).length) next.variables = values;
-            else delete next.variables;
-            return next;
-          }, function (err) {
-            throw new Error(errorText(lang, err));
-          });
-        }
-      }).then(this._dialogFailed.bind(this));
-    }
-
-    _editCard(index) {
-      const lang = this._lang();
-      const editor = this;
-      const ownConfig = Object.assign({ type: "custom:" + CARD_TAG }, this._config);
-      let base;
-      if (this._config.paste && !this._config.template) {
-        base = draftFromCard(this._config.paste, uniqueName(this._config.paste.type, this._templates()), this._defaultScope());
-      } else {
-        const current = this._current();
-        if (!current) return;
-        base = draftFromTemplate(current.name, current.found, this._config.variables);
-        if (base.kind !== "card") {
-          this._notify(tSub(lang, "nonCardHelp", { kind: base.kind }), "err");
-          return;
-        }
-      }
-      const cards = draftCards(base);
-      if (!cards[index]) index = 0;
-      openNativeCardDialog({
-        hass: this._hass,
-        mode: "edit",
-        card: cards[index],
-        ownConfig: ownConfig,
-        onSave: function (card) {
-          const ed = clone(base); // brouillon neuf à chaque essai
-          const isNew = !ed.originalName;
-          const lost = replaceDraftCard(ed, index, card);
-          return editor._writeDraft(ed).then(function () {
-            // après le message « Enregistré » de HA, qui le remplacerait
-            if (lost.length) setTimeout(showToast, NOTICE_DELAY_MS, tSub(lang, "varsRemoved", { names: lost.join(", ") }));
-            const next = Object.assign({}, ownConfig, { template: ed.name });
-            delete next.paste;
-            if (isNew) {
-              const values = draftValues(ed);
-              if (Object.keys(values).length) next.variables = values;
-            }
-            return next;
-          }, function (err) {
-            throw new Error(errorText(lang, err));
-          });
-        }
-      }).then(this._dialogFailed.bind(this));
-    }
-
-    _savePaste() {
-      const lang = this._lang();
-      const paste = this._config.paste;
-      if (!isObject(paste)) return;
-      const ed = draftFromCard(paste, uniqueName(paste.type, this._templates()), this._defaultScope());
-      this._run(this._writeDraft(ed), t(lang, "saved"))
+    // Modification faite depuis l'aperçu sur le template à modifier (voir _target), ou qui crée
+    // celui de cette carte (change : voir changeDraft)
+    _modify(target, change, successText) {
+      const ed = target && changeDraft(target.draft(), change);
+      if (!ed) return;
+      this._run(this._writeTarget(target, ed), successText)
         .then(() => {
-          const next = Object.assign({}, this._config, { template: ed.name });
-          delete next.paste;
-          const values = draftValues(ed);
-          if (Object.keys(values).length) next.variables = values;
-          this._changed(next);
-          this._render();
+          if (!target.current) this._linkTo(ed.name);
         })
         .catch(function () {});
     }
 
-    // Message de confirmation : type Declutter Plus, stockage et utilisations
-    _confirmTemplate(key, current) {
+    // Écriture (written : brouillon écrit) demandée par un éditeur de carte de HA, qui affiche
+    // l'erreur et reste ouvert (opts : voir openNativeCardDialog). Résout la nouvelle config de la
+    // carte Declutter Plus, complétée par finish.
+    _saveFrom(written, opts, finish) {
+      return written.then(
+        function (ed) {
+          const config = Object.assign({}, opts.ownConfig, { template: ed.name });
+          delete config.paste;
+          finish(config);
+          return config;
+        },
+        (err) => {
+          throw new Error(errorText(this._lang(), err));
+        }
+      );
+    }
+
+    // Ajoute une carte à la fin du template affiché ou en cours de création, ou en crée un.
+    // Brouillon neuf à chaque essai de l'éditeur : un enregistrement raté puis réessayé
+    // ajouterait sinon la carte deux fois.
+    _addCard() {
+      const shown = this._target();
+      const target = shown && shown.draft().kind === "card" ? shown : null;
+      const path = this._path();
+      const tries = newTries();
+      const opts = {
+        hass: this._hass,
+        mode: "add",
+        ownConfig: Object.assign({ type: "custom:" + CARD_TAG }, this._config),
+        source: this._source,
+        target: target
+      };
+      opts.onSave = (card) => {
+        const ed = target ? changeDraft(target.draft(), addCards([card])) : draftFromCard(card, card.type, path);
+        ed.tries = ed.tries || tries;
+        return this._saveFrom(this._writeTarget(target, ed), opts, function (config) {
+          if (!target || !target.current) delete config.variables;
+        });
+      };
+      openNativeCardDialog(opts).then(this._dialogFailed.bind(this));
+    }
+
+    _editCard(index) {
       const lang = this._lang();
-      const where = t(lang, current.found.scope === SCOPE_SHARED ? "whereShared" : "whereLocal");
-      return describeUsage(this._hass, lang, current.name).then(function (usage) {
-        return window.confirm(tSub(lang, key, { name: current.name, where: where, usage: usage }));
+      const target = this._target();
+      if (!target) return;
+      const shown = target.draft();
+      if (shown.kind !== "card") {
+        this._notify(tSub(lang, "nonCardHelp", { kind: shown.kind }), "err");
+        return;
+      }
+      if (!draftCards(shown)[index]) index = 0;
+      const variable = String(draftCards(shown)[index]).match(EXACT_VAR_RE);
+      if (variable) {
+        // toute la carte est la valeur d'une variable : rien à ouvrir dans l'éditeur de cartes
+        this._notify(tSub(lang, "cardIsVariable", { name: variable[1] }), "err");
+        return;
+      }
+      const tries = newTries();
+      const opts = {
+        hass: this._hass,
+        mode: "edit",
+        card: cardToEdit(shown, index),
+        ownConfig: Object.assign({ type: "custom:" + CARD_TAG }, this._config),
+        source: this._source,
+        target: target
+      };
+      opts.onSave = (card) => {
+        const given = target.current ? target.current.given : {};
+        const answers = {};
+        const everywhere = function (name) {
+          if (!hasVar(answers, name)) answers[name] = window.confirm(tSub(lang, "confirmSharedVar", { name: name }));
+          return answers[name];
+        };
+        let own; // valeurs de cette carte, pour les variables sans défaut
+        let notices;
+        const ed = changeDraft(target.draft(), function (draft, place) {
+          const at = place(index);
+          if (at === -1) return false;
+          const lost = replaceDraftCard(draft, at, card);
+          const values = updateVarValues(draft, everywhere);
+          const kept = Object.keys(values).filter(function (name) {
+            return hasVar(draft.defaults, name) && hasVar(given, name);
+          });
+          own = {};
+          Object.keys(values).forEach(function (name) {
+            if (!hasVar(draft.defaults, name)) own[name] = values[name];
+          });
+          notices = [];
+          if (lost.length) notices.push(tSub(lang, "varsRemoved", { names: lost.join(", ") }));
+          if (kept.length) notices.push(tSub(lang, "ownValueKept", { names: kept.join(", ") }));
+          return true;
+        });
+        ed.tries = ed.tries || tries;
+        return this._saveFrom(this._writeTarget(target, ed), opts, function (config) {
+          if (!target.current) delete config.variables;
+          if (Object.keys(own).length) config.variables = Object.assign({}, given, own);
+          // après le message « Enregistré » de HA, qui le remplacerait
+          if (notices.length) setTimeout(showToast, NOTICE_DELAY_MS, notices.join(" "));
+        });
+      };
+      openNativeCardDialog(opts).then(this._dialogFailed.bind(this));
+    }
+
+    // « Enregistrer comme template » : crée celui de la carte collée, telle quelle
+    _savePaste() {
+      this._modify(this._target(), addCards([]), t(this._lang(), "saved"));
+    }
+
+    // Message de confirmation : type Declutter Plus, stockage et utilisations, puis note
+    _confirmTemplate(key, current, note) {
+      const lang = this._lang();
+      const scope = current.found.scope;
+      const where = t(lang, scope === SCOPE_SHARED ? "whereShared" : "whereLocal");
+      return this._check(describeUsage(this._hass, lang, this._which(current.path, current.name, scope))).then(function (usage) {
+        return window.confirm(tSub(lang, key, { name: current.name, where: where, usage: usage }) + (note ? "\n\n" + note : ""));
       });
     }
 
+    // La dernière carte d'un template ne se retire pas : c'est le template qu'on supprime.
     _removeCard(index) {
       const lang = this._lang();
-      const current = this._current();
-      if (current) {
-        const ed = draftFromTemplate(current.name, current.found, this._config.variables);
-        if (removeDraftCard(ed, index)) {
-          this._confirmTemplate("confirmRemoveCard", current).then((ok) => {
-            if (ok) this._run(this._writeDraft(ed), t(lang, "saved")).catch(function () {});
-          });
-          return;
-        }
+      const target = this._target();
+      const current = target && target.current;
+      const count = current ? draftCards(target.draft()).length : 0;
+      if (count <= 1) {
+        this._deleteTemplate();
+        return;
       }
-      this._deleteTemplate();
+      if (index >= count) return;
+      // variables qui ne servaient qu'à cette carte : nommées avant, et après
+      let lost = removeDraftCard(target.draft(), index);
+      const note = lost.length ? tSub(lang, "varsLeaving", { names: lost.join(", ") }) : "";
+      this._confirmTemplate("confirmRemoveCard", current, note).then((ok) => {
+        if (!ok) return;
+        const remove = (ed, place) => (lost = removeDraftCard(ed, place(index)));
+        this._modify(target, remove, () => [t(lang, "saved")].concat(lost.length ? tSub(lang, "varsRemoved", { names: lost.join(", ") }) : []).join(" "));
+      });
     }
 
-    // Petite popup native (<dialog> modal : passe au-dessus de la boîte de HA)
     _chooseSection() {
       const lang = this._lang();
-      const sections = listDashboardSections(this._dashConfig(), lang);
-      const dialog = document.createElement("dialog");
-      dialog.style.cssText =
-        "padding:0;border:none;border-radius:24px;width:min(520px,94vw);max-height:80vh;overflow:auto;" +
-        "background:var(--card-background-color,#fff);color:var(--primary-text-color);font-family:var(--ha-font-family-body,Roboto,sans-serif)";
-      const host = document.createElement("div");
-      const root = host.attachShadow({ mode: "open" });
+      const dash = this._dash();
+      const sections = listDashboardSections(dash && dash.config, lang);
+      const { root, close } = openPopup(document.body, "min(520px,94vw)");
       const style = document.createElement("style");
       style.textContent =
         ".wrap{padding:20px}h2{margin:0 0 4px;font-size:20px;font-weight:500}p{margin:0 0 16px;font-size:13px;color:var(--secondary-text-color)}" +
@@ -5040,12 +7618,6 @@
         this._el("h2", { text: t(lang, "importTitle") }),
         this._el("p", { text: sections.length ? t(lang, "importHelp") : t(lang, "importEmpty") })
       ]);
-      const close = () => {
-        try {
-          dialog.close();
-        } catch (e) {}
-        dialog.remove();
-      };
       sections.forEach((section) => {
         const item = this._el("button", { class: "item", type: "button" }, [
           section.label,
@@ -5061,94 +7633,38 @@
       closeBtn.addEventListener("click", close);
       wrap.appendChild(this._el("div", { class: "foot" }, [closeBtn]));
       root.appendChild(wrap);
-      dialog.appendChild(host);
-      dialog.addEventListener("cancel", (ev) => {
-        ev.preventDefault();
-        close();
-      });
-      holdEscape(dialog);
-      document.body.appendChild(dialog);
-      try {
-        dialog.showModal();
-      } catch (e) {
-        dialog.setAttribute("open", "");
-      }
     }
 
-    // Copie les cartes d'une section dans le template affiché, ou en crée un.
+    // Copie les cartes d'une section dans le template affiché ou en cours de création, ou en
+    // crée un. Une section se copie en grille, cartes telles quelles (taille, visibilité).
     _importCards(section) {
       const lang = this._lang();
-      const current = this._current();
       const cards = section.cards.map(clone);
-      const pending = previewBus.pendingDraft;
-      if (!current && pending && pending.name === this._config.template) {
-        // la création se termine ici : ne plus revenir sur l'écran de création
-        this._draftCreate = null;
-        this._view = null;
-        this._run(this._createFromDraft(pending, cards), tSub(lang, "imported", { count: cards.length }))
-          .then(() => {
-            const next = Object.assign({}, this._config, { template: pending.name });
-            delete next.paste;
-            this._changed(next);
-            this._render();
-          })
-          .catch(function () {});
-        return;
+      let target = this._target();
+      if (!target || target.draft().kind !== "card") {
+        const title = String(section.title).toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "section";
+        const path = this._path();
+        target = { draft: () => draftFromCard({ type: GRID_TYPE, cards: [] }, title, path) };
       }
-      let ed;
-      const isNew = !current || normalizeTemplate(current.found.raw).kind !== "card";
-      if (!isNew) {
-        ed = draftFromTemplate(current.name, current.found, this._config.variables);
-      } else {
-        const base = String(section.title).toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "section";
-        // une section se copie en grille, cartes telles quelles (largeur, visibilité)
-        ed = draftFromCard({ type: GRID_TYPE, cards: [] }, uniqueName(base, this._templates()), this._defaultScope());
-      }
-      cards.forEach(function (card) {
-        const index = draftCards(ed).length;
-        insertDraftCard(ed, index, card);
-      });
-      this._run(this._writeDraft(ed), tSub(lang, "imported", { count: section.cards.length }))
-        .then(() => {
-          const next = Object.assign({}, this._config, { template: ed.name });
-          delete next.paste;
-          if (isNew) delete next.variables;
-          this._changed(next);
-          this._render();
-        })
-        .catch(function () {});
+      const skipped = section.skipped ? " " + tSub(lang, "importedSkipped", { count: section.skipped }) : "";
+      this._modify(target, addCards(cards), tSub(lang, "imported", { count: cards.length }) + skipped);
     }
 
     _moveCard(from, to) {
-      const current = this._current();
-      if (!current || typeof to !== "number") return;
-      const ed = draftFromTemplate(current.name, current.found, this._config.variables);
-      if (!moveDraftCard(ed, from, to)) return;
-      this._run(this._writeDraft(ed), null).catch(function () {});
-    }
-
-    _resizeCard(index, gridOptions) {
-      const current = this._current();
-      if (!current) return;
-      const ed = draftFromTemplate(current.name, current.found, this._config.variables);
-      if (!resizeDraftCard(ed, index, gridOptions)) return;
-      this._run(this._writeDraft(ed), null).catch(function () {});
+      if (typeof to !== "number") return;
+      this._modify(this._target(), (ed, place) => moveDraftCard(ed, place(from), place(to)), null);
     }
 
     _duplicateCard(index) {
-      const lang = this._lang();
-      const current = this._current();
-      if (!current) return;
-      const ed = draftFromTemplate(current.name, current.found, this._config.variables);
-      const cards = draftCards(ed);
-      if (!cards[index]) return;
-      insertDraftCard(ed, index + 1, clone(cards[index]));
-      this._run(this._writeDraft(ed), t(lang, "saved")).catch(function () {});
+      this._modify(this._target(), (ed, place) => duplicateDraftCard(ed, place(index)), t(this._lang(), "saved"));
     }
 
     _deleteTemplate() {
-      if (this._config.paste && !this._config.template) {
-        const next = Object.assign({}, this._config, { template: "" });
+      if (this._config.paste && !this._current()) {
+        // carte collée, pas encore dans un template : elle est retirée, la création continue
+        const creation = this._creation();
+        if (creation) creation.paste = null;
+        const next = Object.assign({}, this._config, creation ? {} : { template: "" });
         delete next.paste;
         this._changed(next);
         this._render();
@@ -5160,52 +7676,52 @@
         this._notify(t(this._lang(), "declNotDeleted"), "err");
         return;
       }
-      this._confirmTemplate("confirmDelete", current).then((ok) => {
+      this._confirmDelete(current);
+    }
+
+    _deleteByName(name) {
+      const found = this._templates()[name]; // peut-être illisible
+      if (found && found.scope !== SCOPE_LEGACY) this._confirmDelete({ name: name, found: found, path: this._path() });
+    }
+
+    _confirmDelete(current) {
+      const hidden = current.found.scope === SCOPE_LOCAL && hasVar(libraryEntry(current.path).templates, current.name);
+      this._confirmTemplate(hidden ? "confirmDeleteOwn" : "confirmDelete", current).then((ok) => {
         if (ok) this._doDeleteTemplate(current);
       });
     }
 
-    _deleteByName(name) {
-      const target = this._templateByName(name);
-      if (!target || target.found.scope === SCOPE_LEGACY) return;
-      this._confirmTemplate("confirmDelete", target).then((ok) => {
-        if (ok) this._doDeleteTemplate(target);
-      });
-    }
-
-    // Retire le nom des stockages Declutter Plus (ancien stockage local, puis système),
-    // chaque version passant d'abord par la corbeille ; l'original decluttering-card
-    // n'est jamais touché.
+    // Supprime le template affiché, et lui seul : celui de ce dashboard (1.x) ou celui du
+    // stockage système. Il passe d'abord par la corbeille.
     _doDeleteTemplate(current) {
-      const lang = this._lang();
-      const name = current.name;
+      const { name, path } = current;
       const hass = this._hass;
-      const path = this._path();
       const lovelace = this._lovelaceObj();
-      const local = localTemplates(this._dashConfig()).local;
-      let chain = Promise.resolve();
-      if (hasVar(local, name)) {
-        chain = isLovelace(lovelace)
-          ? addToTrash(hass, [trashItem(path, name, local[name], "deleted")]).then(() =>
-              saveLocal(lovelace, this._heldConfigs(), function (templates) {
-                delete templates[name];
-              })
-            )
-          : Promise.reject(new Error("dashboard unavailable"));
-      }
-      if (hasVar(this._entry().templates, name)) {
-        chain = chain.then(function () {
-          return saveShared(hass, path, function (lib) {
-            delete lib[name];
+      const dashboard = this._dashboard();
+      const removeOwn = function () {
+        return readDashboard(hass, lovelace.urlPath)
+          .then(function (config) {
+            // un autre onglet a pu le changer, ou l'avoir déjà retiré
+            const raw = ownValue(ownTemplates(config || lovelace.config), name);
+            return addToTrash(hass, raw === undefined ? [] : [Object.assign(trashItem(path, name, raw, "deleted"), { dashboard: dashboard })]);
+          })
+          .then(function () {
+            return removeLocal(hass, lovelace, [name]);
           });
+      };
+      let chain;
+      if (current.found.scope === SCOPE_LOCAL) {
+        chain = isLovelace(lovelace) ? retry(hass, removeOwn) : Promise.reject(new Error("dashboard unavailable"));
+      } else {
+        chain = saveShared(hass, path, function (lib) {
+          delete lib[name];
         });
       }
-      this._run(chain, t(lang, "deleted"))
+      this._run(chain, t(this._lang(), "deleted"))
         .then(() => {
           if (this._manageOpen === name) this._manageOpen = null;
-          this._usage = null;
-          this._trash = undefined;
-          if (this._config.template === name) {
+          // un autre template de ce nom peut rester (stockage système, decluttering-card)
+          if (this._config.template === name && this._path() === path && !this._templateByName(name)) {
             const next = Object.assign({}, this._config, { template: "" });
             delete next.variables;
             this._changed(next);
@@ -5221,8 +7737,10 @@
       const current = this._current();
       let card = null;
       if (current) {
-        card = renderTemplate(normalizeTemplate(current.found.raw), listToObject(this._config.variables)).config;
+        const shown = renderTemplate(normalizeTemplate(current.found.raw), listToObject(this._config.variables));
+        card = shown.config;
         if (isStack(card)) card = card.cards[index] || card;
+        else if (shown.grid_options) card = Object.assign({}, card, { grid_options: shown.grid_options }); // sa taille est celle du template
       } else if (this._config.paste) {
         card = this._config.paste;
       }
@@ -5244,21 +7762,17 @@
     _pasteCard(index) {
       const lang = this._lang();
       const card = readHaClipboard();
-      const current = this._current();
       if (!card) {
         this._notify(t(lang, "pasteEmpty"), "err");
         return;
       }
-      if (!current) {
-        // création en cours : la carte collée termine le template, s'il a un nom
-        const pending = previewBus.pendingDraft;
-        if (pending && pending.name === this._config.template) this._importCards({ title: "", cards: [card] });
-        else this._notify(t(lang, "nameNeeded"), "err");
-        return;
-      }
-      const ed = draftFromTemplate(current.name, current.found, this._config.variables);
-      insertDraftCard(ed, index + 1, card);
-      this._run(this._writeDraft(ed), t(lang, "saved")).catch(function () {});
+      const paste = function (ed, place) {
+        const at = place(index);
+        if (at === -1) appendDraftCard(ed, card);
+        else insertDraftCard(ed, at + 1, card);
+        return true;
+      };
+      this._modify(this._target(), paste, t(lang, "saved"));
     }
   }
 
@@ -5269,12 +7783,47 @@
     if (!customElements.get(tag)) customElements.define(tag, cls);
   }
 
+  // ressource déclarée deux fois : les éléments du premier fichier chargé restent en place
+  if (customElements.get(CARD_TAG)) {
+    console.warn("[declutter-plus] loaded twice (now v" + VERSION + ", build " + BUILD + "): keep only one resource for this file in the dashboard resources.");
+  }
+
   define(CARD_TAG, DeclutterPlusCard);
   define(PASTE_TAG, DeclutterPlusPasteCard);
   define(ELEMENT_TAG, DeclutterPlusElement);
   define(ROW_TAG, DeclutterPlusRow);
   define(GRID_TAG, DeclutterPlusGrid);
   define(EDITOR_TAG, DeclutterPlusCardEditor);
+
+  // Une entité convient-elle à un sélecteur d'entité ? Filtres de HA : un seul suffit, mais en
+  // entier.
+  function acceptsEntity(hass, entityId, selector) {
+    const spec = isObject(selector) ? selector : {};
+    const state = (hass.states || {})[entityId];
+    const facts = {
+      domain: entityId.split(".")[0],
+      device_class: state && state.attributes && state.attributes.device_class,
+      integration: ((hass.entities || {})[entityId] || {}).platform
+    };
+    const keys = Object.keys(facts);
+    // filtres écrits directement dans le sélecteur (ancien format)
+    const own = keys.some(function (key) {
+      return spec[key] !== undefined;
+    });
+    const filters = [].concat(spec.filter || [], own ? spec : []).filter(isObject);
+    const listed = function (list, fallback) {
+      return Array.isArray(list) ? list.indexOf(entityId) !== -1 : fallback;
+    };
+    if (!listed(spec.include_entities, true) || listed(spec.exclude_entities, false)) return false;
+    return (
+      !filters.length ||
+      filters.some(function (filter) {
+        return keys.every(function (key) {
+          return filter[key] === undefined || [].concat(filter[key]).indexOf(facts[key]) !== -1;
+        });
+      })
+    );
+  }
 
   // Suggestion de template dans le sélecteur de cartes (HA 2026.6+)
   function entitySuggestion(hass, entityId) {
@@ -5283,9 +7832,7 @@
       loadLibrary(hass, SHARED_DASHBOARD);
       return null;
     }
-    const lovelace = findLovelace(null);
-    const templates = allTemplates(entry, lovelace && lovelace.config);
-    const domain = String(entityId).split(".")[0];
+    const templates = allTemplates(entry, findLovelace(null));
     const names = Object.keys(templates).sort();
     for (let i = 0; i < names.length; i++) {
       const tpl = normalizeTemplate(templates[names[i]].raw);
@@ -5293,25 +7840,26 @@
       const fieldNames = Object.keys(tpl.fields);
       for (let j = 0; j < fieldNames.length; j++) {
         const sel = isObject(tpl.fields[fieldNames[j]]) && tpl.fields[fieldNames[j]].selector;
-        if (!isObject(sel) || !("entity" in sel)) continue;
-        const spec = isObject(sel.entity) ? sel.entity : {};
-        const domains = [].concat(spec.domain || []).concat(
-          [].concat(spec.filter || []).reduce(function (acc, f) {
-            return acc.concat((f && f.domain) || []);
-          }, [])
-        );
-        if (domains.length && domains.indexOf(domain) === -1) continue;
-        const variables = {};
-        variables[fieldNames[j]] = entityId;
+        if (!isObject(sel) || !("entity" in sel) || !acceptsEntity(hass, String(entityId), sel.entity)) continue;
+        const several = isObject(sel.entity) && sel.entity.multiple;
+        const variables = { [fieldNames[j]]: several ? [entityId] : entityId };
         return { label: names[i], config: { type: "custom:" + CARD_TAG, template: names[i], variables: variables } };
       }
     }
     return null;
   }
 
+  // Une seule entrée par carte dans le sélecteur, même si le fichier est chargé deux fois
+  function addToPicker(card) {
+    window.customCards = window.customCards || [];
+    const known = window.customCards.some(function (c) {
+      return c && c.type === card.type;
+    });
+    if (!known) window.customCards.push(card);
+  }
+
   const pickerLang = resolveLang(null);
-  window.customCards = window.customCards || [];
-  window.customCards.push({
+  addToPicker({
     type: CARD_TAG,
     name: t(pickerLang, "cardName"),
     description: t(pickerLang, "cardDescription"),
@@ -5319,7 +7867,7 @@
     documentationURL: "https://github.com/Flybrow/lovelace-declutter-plus",
     getEntitySuggestion: entitySuggestion
   });
-  window.customCards.push({
+  addToPicker({
     type: PASTE_TAG,
     name: t(pickerLang, "pasteName"),
     description: t(pickerLang, "pasteDescription"),

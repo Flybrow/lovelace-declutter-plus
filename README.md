@@ -19,16 +19,18 @@ to [decluttering-card](https://github.com/custom-cards/decluttering-card).
   right in the preview on the right. No code is needed.
   - **Add card**: pick a card from Home Assistant's usual list, then set it up
     with its menus. Any card works, including custom cards such as Bubble Card.
-  - **Import a section** copies every card and container of a dashboard section.
+  - **Import a section** copies every card and container of a dashboard section,
+    except its Declutter Plus cards.
   - Each card of the template has Home Assistant's edit toolbar: edit,
     duplicate, copy, cut, delete (and paste from Home Assistant 2026.11). Drag a
     card to reorder the template's cards, as in a section.
 - **Several cards per template**, side by side on a 12-column grid like a
-  section. Set each card's width in the *Layout* tab of its editor.
+  section. Set each card's width and height in the *Layout* tab of its editor (for a
+  one-card template, this is the size of the template).
 - **Manage templates** pop-up: each template with its preview, rename (the cards
   using it follow on every dashboard), duplicate, description, variables,
-  delete, where it is used (links to the views), export / import, and a
-  **trash** to restore deleted or changed templates.
+  delete, where it is used (links to the views, other templates), export / import,
+  and a **trash** to restore deleted or changed templates.
 - **Templates stored in Home Assistant's system data**: usable on every
   dashboard, no hidden dashboard, included in Home Assistant backups, plus an
   automatic backup.
@@ -99,7 +101,21 @@ is offered there and Home Assistant's **Save** button is hidden: they act like a
 menu. Changes to a template's cards are saved immediately; in *Manage templates*,
 name, description and variables are saved with the **Save** button that appears
 when a value has changed; the *Save* button of Home Assistant saves this card
-(template choice and variable values).
+(template choice and variable values), after waiting for a change to the template that
+is still being saved.
+
+If a template changes in another tab, or by another administrator, while you are
+editing it, both changes are combined. When that is not possible (same card, same
+variables, deleted template), a question is asked before saving, and the replaced
+version goes to the trash.
+
+The card is saved in its place in the current version of the dashboard, even if it was
+changed elsewhere in the meantime. If it was deleted, moved or replaced there, a message
+says so and nothing is saved.
+
+If the connection drops while saving, the editor waits for it to come back, checks
+whether the change was made, and makes it if not. After 15 seconds, a message tells
+you.
 
 ### Deleting
 
@@ -107,13 +123,16 @@ when a value has changed; the *Save* button of Home Assistant saves this card
 | --- | --- |
 | Delete the Declutter Plus card from the dashboard (card menu) | Only this card is removed (Home Assistant offers *Undo*). The template is kept. |
 | In the preview, delete or cut a card of the template | Removes it from the template, **for every card using it** (confirmation). |
-| In the preview, delete the last card, or **Delete** in *Manage templates* | Deletes the **template** (confirmation with the number of cards using it). It goes to the trash. |
+| In the preview, delete the last card, or **Delete** in *Manage templates* | Deletes the **template** (confirmation with the number of cards using it and the templates that contain it). It goes to the trash. For a template still stored in this dashboard, the one with the same name in the system storage is kept. |
 
 Renaming a template asks for confirmation: the Declutter Plus cards using it are
-updated to the new name on every dashboard (and inside other templates).
-decluttering-card cards are never changed. A dashboard in YAML mode, or one that
-cannot be read at that moment, cannot be updated: a message names it, and its
-cards show *Template not found* until the template is chosen again.
+updated to the new name on every dashboard (and inside other templates, including
+those of other libraries).
+decluttering-card cards and `decluttering_templates` are never changed, nor are the
+cards of a dashboard that has its own template with that name (see
+[Upgrading from 1.x](#upgrading-from-1x)). A dashboard in YAML mode, or one that
+cannot be read at that moment, cannot be updated: a message names it, and its cards
+show *Template not found* until the template is chosen again.
 
 ### Trash
 
@@ -121,15 +140,20 @@ The **Trash** block at the bottom of *Manage templates* keeps the deleted
 templates and replaced versions of the last 20 operations. An import that
 replaces several templates counts as one operation.
 
-- Several quick changes keep only the version from before them; an import or a
-  restore always keeps the version it replaces.
-- **Restore** puts a template back into the library it came from. If a template
-  with that name exists, it is replaced after confirmation and the current
-  version goes to the trash.
+- Several quick changes keep only the version from before them. The replaced version
+  is always kept for an import, a restore, or when you agree to replace another
+  template or a change made elsewhere.
+- If a template is renamed and changed at the same time, its previous version is kept
+  under the new name.
+- **Restore** puts a template back into the library it came from, or into the
+  dashboard it was stored in (earlier versions). If a template with that name exists,
+  it is replaced after confirmation and the current version goes to the trash. A message
+  tells you when this dashboard keeps its own template with that name.
 - If the trash cannot be saved (connection lost…), the template is neither
   changed nor deleted, and a message tells you.
 - It is stored in Home Assistant's system data, shared by all administrators.
-  Beyond about 1 MB, the oldest versions are removed earlier.
+  Beyond about 1 MB, the oldest versions are removed earlier, except those of the
+  last operation.
 
 ### Export and import
 
@@ -139,7 +163,8 @@ replaces several templates counts as one operation.
   `{ "decluttering_templates": { … } }`, or a JSON object `{ name: template }`.
   Invalid entries are ignored. For names that already exist with a different
   content, you choose: replace them (the current versions go to the trash) or
-  import them under a new name (`_import` suffix).
+  import them under a new name (`_import` suffix), which the templates of the file
+  that contain them follow.
 - **Duplicate** creates a copy named `<name>_copy`.
 
 ## Variables
@@ -153,9 +178,14 @@ one card per room with only the entity and the name changing.
   ✕ removes a variable.
 - Each Declutter Plus card sets its own values in *This card*, in the
   *Variables (optional)* block, collapsed by default.
-- When you edit a card of the template, its variables follow their setting, even
-  if the rows of a list change place. If the setting is removed, so is the
-  variable, and a message names it.
+- In the editor of a template's card, a setting linked to a variable shows its
+  default value, and that is what you change. If the variable is also used elsewhere
+  in the template, a question asks whether to change the value everywhere or only for
+  this setting, which is then no longer linked to the variable. Without a default
+  value, the value of this Declutter Plus card is changed.
+- Variables follow their setting, even if the rows of a list change place, and a
+  duplicated card keeps its own. A variable no longer used, because its setting or its
+  card was removed, is removed too and a message names it.
 
 ## Template storage
 
@@ -165,16 +195,21 @@ the page loads then updated live, and included in Home Assistant backups. There
 is no storage to choose.
 
 - Templates are also **backed up automatically** in the administrator's user
-  data; if they are ever erased, the editor offers **Restore templates**.
+  data. If they are ever erased, the editor offers **Restore templates**, even if
+  others have been created since.
 - Deleted templates and replaced versions go to the **trash** (system data too),
   restorable from *Manage templates* (see [Trash](#trash)).
 - **Templates still stored in a dashboard** (earlier versions) keep working. In
   *Manage templates*, **Move to the system storage** moves them; editing one
-  moves it too.
+  moves it too. A template stays where it is if cards use it with the `library`
+  option, or if a dashboard that cannot be read makes it impossible to check.
 - **decluttering-card templates** (`decluttering_templates`) are never changed:
   moving or editing one copies it to the system storage, and the copy is used
-  from then on. A template that only exists in decluttering-card cannot be
-  deleted from Declutter Plus.
+  from then on. If cards of another dashboard show a different decluttering-card
+  template with the same name, a question is asked first, as they would show the copy.
+  The same goes for a template created, renamed, imported or restored under that name.
+  A template that only exists in decluttering-card cannot be deleted from Declutter
+  Plus.
 
 ### Upgrading from 1.x
 
@@ -192,7 +227,12 @@ check fails, nothing is removed and a message tells you.
   generated cards).
 - Otherwise, for example when the `library` option points to a regular
   dashboard, only the `declutter_plus_templates` key is removed: the dashboard
-  and its views are kept.
+  and its views are kept, and its cards that used these templates get the `library`
+  option.
+- If the move is interrupted (connection lost…), **Finish the move** appears in the
+  same place.
+- As long as a dashboard has its own template, its cards show that one, not the one
+  with the same name in the system storage.
 
 ## Card options
 
@@ -212,16 +252,16 @@ variables:
 
 Also available: `custom:declutter-plus-element` (picture-elements),
 `custom:declutter-plus-row` (entities card rows) and `custom:declutter-plus-grid`
-(the 12-column grid used by templates: `cards:` list, optional `title:`, width
-from each card's `grid_options.columns`).
+(the 12-column grid used by templates: `cards:` list, optional `title:`, width and
+height from each card's `grid_options`).
 
 ## Template format
 
 Templates live in the system data key `declutter_plus` (`{ version: 1,
-templates: { name: template } }`); templates of earlier versions stored in a
-dashboard live under `declutter_plus_templates` in its configuration. Each
-template has the format below (the same in exports); the editor writes it for
-you:
+templates: { name: template }, writes: […] }`, where `writes` numbers the last
+writes); templates of earlier versions stored in a dashboard live under
+`declutter_plus_templates` in its configuration. Each template has the format below
+(the same in exports); the editor writes it for you:
 
 ```yaml
 declutter_plus_templates:
@@ -245,11 +285,15 @@ declutter_plus_templates:
           entity: "[[entity]]"
           name: "[[name]]"
           grid_options:
-            columns: 6
+            columns: 6      # and `rows` for the height
 ```
 
 - A value that is exactly `"[[var]]"` is replaced by the raw value (list,
   object, number, boolean); inside text it is inserted as text.
+- A variable can have any name without brackets: accents, spaces and dots are
+  accepted, as with decluttering-card.
+- A default value can cite other variables, but not itself: it is then shown as it
+  is.
 - Variables without `fields` get a guessed picker (`entity`, `icon`, `area`,
   booleans, numbers, objects → YAML).
 - Older multi-card templates stored as `vertical-stack` are shown on the grid
@@ -257,6 +301,8 @@ declutter_plus_templates:
   removed. Their title is kept.
 - A template can hold Declutter Plus cards that use other templates, but not
   itself: the card then shows a message.
+- A template without `card`, `element` or `row` is reported as unreadable; it can be
+  deleted in *Manage templates*.
 - A template with an entity picker is suggested in Home Assistant's card picker
   when you select a matching entity.
 
@@ -264,13 +310,14 @@ declutter_plus_templates:
 
 **Automatic offer**: each time an administrator opens the Declutter Plus editor,
 the plugin looks for `decluttering_templates` in every dashboard. If some are not
-in Declutter Plus yet, it offers to **Copy into Declutter Plus** (system
-storage).
+in Declutter Plus yet, it offers to **Copy into Declutter Plus** (system storage, main
+library even if the open card has the `library` option).
 
 - Nothing is changed on the decluttering-card side: its templates and cards keep
   working. Delete them yourself if you wish.
 - A template whose name already exists in Declutter Plus with a different
-  content is copied with the `_decluttering` suffix.
+  content, or that differs from one dashboard to another, is copied with the
+  `_decluttering` suffix.
 - Templates already copied are not offered again, even if you edit the copy,
   unless the original decluttering-card template changes. This is shared by all
   administrators (Home Assistant system data).

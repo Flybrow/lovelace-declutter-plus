@@ -1,0 +1,25 @@
+{
+  "name": "declutter-plus-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tests de declutter-plus.js. HACS ne télécharge pas ce dossier.",
+  "license": "MIT",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=4 --test-reporter=./reporter.js \"regression/*.test.js\" \"random/*.test.js\"",
+    "lint": "cd .. && eslint --config tests/eslint.config.mjs declutter-plus.js tests",
+    "compare": "node compare/compare.js",
+    "check": "npm run lint && npm test && npm run compare",
+    "interfaces": "node browser/run.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "home-assistant-js-websocket": "^9.11.0",
+    "jsdom": "^31.3.0"
+  }
+}
